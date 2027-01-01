@@ -9,33 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
-	"net"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
 )
 
 type request struct {
-	Dispatch   []byte
-	Kind       string
-	Sequence   int64
-	owner      string
-	Token      string
-	Cols, Rows uint16
-	Input      []byte
-	Offset     int64
-	ID         string   `json:"id"`
-	Method     string   `json:"method"`
-	Path       string   `json:"path"`
-	Run        string   `json:"run"`
-	Args       []string `json:"args"`
-	Boot       string   `json:"boot"`
+	ID     string `json:"id"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
 }
 type entry struct {
 	Name string `json:"name"`
@@ -49,7 +34,6 @@ type response struct {
 type server struct {
 	root *os.Root
 	boot string
-	jobs *registry
 }
 
 func allowed(name string) bool {
@@ -70,25 +54,7 @@ func allowed(name string) bool {
 func (s server) handle(q request) (any, string) {
 	if q.Method == "hello" {
 		methods := []string{"list", "read"}
-		if s.jobs != nil {
-			methods = append(methods, "start", "status", "cancel", "shell.open", "shell.read", "shell.write", "shell.resize", "shell.close", "agent.start", "agent.attach", "agent.read", "agent.write", "agent.close")
-		}
 		return map[string]any{"protocol": 1, "boot": s.boot, "methods": methods}, ""
-	}
-	if strings.HasPrefix(q.Method, "agent.") || strings.HasPrefix(q.Method, "shell.") || q.Method == "start" || q.Method == "status" || q.Method == "cancel" {
-		if s.jobs == nil {
-			return nil, "daemon_required"
-		}
-		if q.Boot != s.boot {
-			return nil, "stale_boot"
-		}
-		if strings.HasPrefix(q.Method, "shell.") {
-			return s.jobs.terminal(q)
-		}
-		if strings.HasPrefix(q.Method, "agent.") {
-			return s.jobs.agent(q, q.owner)
-		}
-		return s.jobs.operation(s.root.Name(), q)
 	}
 	if q.Method != "list" && q.Method != "read" {
 		return nil, "unknown_method"
@@ -150,10 +116,6 @@ func (s server) handle(q request) (any, string) {
 func (s server) serve(in io.Reader, out io.Writer) error {
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 4096), 1<<20)
-	owner := rand.Text()
-	if s.jobs != nil {
-		defer s.jobs.detach(owner)
-	}
 	enc := json.NewEncoder(out)
 	ready := false
 	for scan.Scan() {
@@ -166,7 +128,6 @@ func (s server) serve(in io.Reader, out io.Writer) error {
 			if !ready && q.Method != "hello" {
 				r.Error = "hello_required"
 			} else {
-				q.owner = owner
 				r.Result, r.Error = s.handle(q)
 				ready = true
 			}
@@ -179,28 +140,11 @@ func (s server) serve(in io.Reader, out io.Writer) error {
 }
 func run() error {
 	args := os.Args[1:]
-	if len(args) == 3 && (args[0] == "viewer" || args[0] == "mcp") {
+	if (len(args) == 3 && args[0] == "viewer") || (len(args) >= 3 && len(args) <= 5 && args[0] == "mcp") {
 		return companion(args)
 	}
-	if len(args) >= 2 && args[0] == "local" {
-		return localClient(args)
-	}
-	if len(args) < 2 {
-		return errors.New("usage: takt-server stdio ROOT | daemon SOCKET ROOT | connect SOCKET")
-	}
-	if args[0] == "connect" && len(args) == 2 {
-		c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: args[1], Net: "unix"})
-		if err != nil {
-			return err
-		}
-		defer c.Close()
-		go func() { io.Copy(c, os.Stdin); c.CloseWrite() }()
-		_, err = io.Copy(os.Stdout, c)
-		return err
-	}
-	local := args[0] == "stdio" && len(args) == 2
-	if !local && (args[0] != "daemon" || len(args) != 3) {
-		return errors.New("invalid arguments")
+	if len(args) != 2 || args[0] != "stdio" {
+		return errors.New("usage: takt-reader viewer ROOT SOCKET | mcp ROOT SOCKET [CLIENT [SESSION]] | stdio ROOT")
 	}
 	path, err := filepath.EvalSymlinks(args[len(args)-1])
 	if err != nil || !filepath.IsAbs(path) || path == "/" {
@@ -211,36 +155,9 @@ func run() error {
 		return err
 	}
 	defer root.Close()
-	s := server{root, rand.Text(), nil}
-	if !local {
-		s.jobs = &registry{items: make(map[string]*job)}
-	}
-	if local {
-		return s.serve(os.Stdin, os.Stdout)
-	}
-	dir, err := os.Lstat(filepath.Dir(args[1]))
-	if err != nil || !dir.IsDir() || dir.Mode().Perm()&0077 != 0 || int(dir.Sys().(*syscall.Stat_t).Uid) != os.Getuid() {
-		return errors.New("private socket directory required")
-	}
-	l, err := net.Listen("unix", args[1])
-	if err != nil {
-		return err
-	}
-	defer l.Close()
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	go func() { <-stop; l.Close() }()
-	for {
-		c, err := l.Accept()
-		if errors.Is(err, net.ErrClosed) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		go func() { defer c.Close(); s.serve(c, c) }()
-	}
+	return (server{root: root, boot: rand.Text()}).serve(os.Stdin, os.Stdout)
 }
+
 func main() {
 
 	if err := run(); err != nil {

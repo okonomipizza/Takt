@@ -139,28 +139,50 @@ import SwiftUI
     try m.refreshSessions()
     precondition(m.sessions.map(\.id)==["B","A"])
     m.selectSession("A")
-    precondition(m.thread=="A" && m.tab==1)
-    m.share=true
+    precondition(m.thread=="A" && m.reading.tab == .code)
+    m.reading.share=true
     m.selectSession("B")
-    precondition(!m.share && m.tab==2 && m.thread=="B")
+    precondition(!m.reading.share && m.reading.tab == .diff && m.thread=="B")
     m.selectSession("C")
     precondition(m.thread=="B")
     m.selectSession("A")
-    precondition(m.thread=="A" && m.path=="sample.go")
-    print("PASS session isolation / A-B-A")
+    precondition(m.thread=="A" && m.reading.path=="sample.go")
+    m.snippetID = "current"
+    let args = Packet.Args(path: "sample.go", expected: "v", snippetID: "old", line: 2, end: 3)
+    var packet = Packet(thread: "A", action: "show_code", text: "a\nb\nc", version: "v", args: args)
+    try m.accept(packet)
+    precondition(m.snippet == nil)
+    packet.args?.snippetID = "current"
+    try m.accept(packet)
+    precondition(m.snippet?.text == "b\nc" && m.snippet?.start == 2)
+    try db.run("PRAGMA query_only=ON")
+    m.save()
+    precondition(m.saveWarning != nil)
+    m.selectSession("B")
+    precondition(m.thread == "A" && m.reading.path == "sample.go")
+    m.switchProject(root.path)
+    precondition(m.transition == .idle && m.thread == "A")
+    try db.run("PRAGMA query_only=OFF")
+    m.save()
+    precondition(m.saveWarning == nil)
+    print("PASS session isolation / stale snippet / save failure and retry")
     setenv("TAKT_TEST_HOME",root.path,1)
     let server=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).deletingLastPathComponent().appendingPathComponent("takt-companion-server")
     let spaces = Model()
     precondition(spaces.defaults == nil)
-    spaces.addEmpty("")
-    spaces.addEmpty("test-host")
-    spaces.addEmpty("test-host")
+    spaces.emptySpaces = [.init(id: UUID(), host: "test-host", number: 2),
+                          .init(id: UUID(), host: "test-host", number: 1),
+                          .init(id: UUID(), host: "", number: 1)]
     let snapshot = try JSONEncoder().encode(spaces.emptySpaces)
     let reloaded = Model()
     reloaded.emptySpaces = try JSONDecoder().decode([Model.EmptyWorkspace].self,from:snapshot)
     precondition(reloaded.emptySpaces == spaces.emptySpaces && reloaded.workspace.isEmpty)
     precondition(reloaded.emptySpaces.map(\.number) == [2,1,1])
     let id = reloaded.emptySpaces[0].id
+    reloaded.pendingSpace = (id,"test-host","/tmp/demo")
+    reloaded.markDisconnected()
+    reloaded.completeBinding("test-host","/tmp/demo")
+    precondition(reloaded.emptySpaces.count == 3)
     reloaded.pendingSpace = (id,"test-host","/tmp/demo")
     reloaded.completeBinding("","/tmp/demo")
     precondition(reloaded.emptySpaces.count == 3)
@@ -184,13 +206,13 @@ import SwiftUI
         browse.start([server.path,"viewer",project.path,root.appendingPathComponent("ipc/s").path])
       }else{browse.switchProject(project.path)}
       try await waitUntil{browse.workspace==project.path && browse.rows.contains{$0.id=="src"}}
-      precondition(!browse.share)
+      precondition(!browse.reading.share)
       browse.expanded.insert("src")
       browse.request("list",["path":"src"])
       try await waitUntil{browse.rows.contains{$0.id=="src/same.swift"}}
       browse.request("show_code",["path":"src/same.swift"])
-      try await waitUntil{browse.text==name}
-      browse.share=true
+      try await waitUntil{browse.reading.text==name}
+      browse.reading.share=true
     }
     try browse.input.fileHandleForWriting.close()
     print("PASS project switch / nested file / sharing reset")

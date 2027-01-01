@@ -3,6 +3,9 @@ name: takt-diagrams
 description: Takt Reader に開発用の図解を作成・修正する。コードの処理、通信、構成、状態、データ、呼び出し、責務、差分、モデル、影響範囲を図からコードへ辿りたい場合に使う。単にファイルを開く場合は対象外。
 ---
 
+Pi 拡張ではツール名に takt_ を付ける（例 takt_open_view、takt_show_diagram）。MCP ではクライアントが公開した同名のツールを使う。会話 ID はクライアント側で決まり、引数には含めない。
+
+
 # Takt の図解
 
 新しい図は[描画仕様](references/contract.md)に沿ってトップレベルに pattern を明記し、必要なノードに group、symbol、tone を付ける。

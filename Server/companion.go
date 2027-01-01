@@ -22,7 +22,59 @@ type object = map[string]any
 
 var actions = map[string]string{"open_view": "Restore this conversation", "get_view_state": "Inspect active view", "get_selection": "Read shared line range", "show_code": "Display file at 1-based line", "show_diff": "Display HEAD vs worktree", "show_diagram": "Display Takt artifact JSON string, optional parent UUID", "resolve_symbol": "Go definition at 1-based line and byte column"}
 
+// One MCP process normally belongs to one conversation. Multiplexing hosts
+// must supply a stable ID per call. Keep old Codex IDs intact for existing DBs.
+type clientScope struct {
+	agent, fixed, ephemeral string
+}
+
+func (s clientScope) thread(meta object) string {
+	agent, id := s.agent, s.fixed
+	if id == "" {
+		keys := []string{"takt.dev/sessionId", "sessionId", "threadId"}
+		if agent == "" {
+			keys = []string{"threadId", "takt.dev/sessionId", "sessionId"}
+		}
+		for _, key := range keys {
+			if raw, ok := meta[key]; ok {
+				value, valid := raw.(string)
+				if !valid || strings.TrimSpace(value) == "" || len(value) > 1024 || strings.ContainsRune(value, 0) {
+					return ""
+				}
+				if key == "threadId" && agent == "" {
+					if value == "local-browser" || strings.HasPrefix(value, "takt:") {
+						return ""
+					}
+					return value
+				}
+				id = value
+				break
+			}
+		}
+	}
+	if agent == "" {
+		agent = "mcp"
+	}
+	if id == "" {
+		id = s.ephemeral
+	}
+	return fmt.Sprintf("takt:mcp:%x", sha256.Sum256([]byte(agent+"\x00"+id)))
+}
+
 func companion(a []string) error {
+	client := clientScope{ephemeral: rand.Text()}
+	if len(a) >= 4 {
+		client.agent = strings.TrimSpace(a[3])
+		if client.agent == "" {
+			return fmt.Errorf("missing MCP client name")
+		}
+	}
+	if len(a) == 5 {
+		client.fixed = strings.TrimSpace(a[4])
+		if client.fixed == "" {
+			return fmt.Errorf("missing MCP session ID")
+		}
+	}
 	root, e := filepath.Abs(a[1])
 	if e != nil {
 		return e
@@ -160,6 +212,14 @@ func companion(a []string) error {
 		res := object{"jsonrpc": "2.0", "id": q["id"]}
 		switch q["method"] {
 		case "initialize":
+			if len(a) == 3 && client.agent == "" {
+				info, _ := p["clientInfo"].(object)
+				name, _ := info["name"].(string)
+				name = strings.TrimSpace(name)
+				if name != "" && !strings.Contains(strings.ToLower(name), "codex") {
+					client.agent = name
+				}
+			}
 			res["result"] = object{"protocolVersion": p["protocolVersion"], "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "takt", "version": "0.1"}}
 		case "ping":
 			res["result"] = object{}
@@ -174,15 +234,22 @@ func companion(a []string) error {
 					}
 					props[k] = object{"type": typ}
 				}
-				tools = append(tools, object{"name": name, "description": desc, "inputSchema": object{"type": "object", "properties": props, "additionalProperties": false}})
+				schema := object{"type": "object", "properties": props, "additionalProperties": false}
+				if required := map[string][]string{"show_code": {"path"}, "show_diff": {"path"}, "show_diagram": {"diagram"}, "resolve_symbol": {"path", "line", "column"}}[name]; required != nil {
+					schema["required"] = required
+				}
+				tools = append(tools, object{"name": name, "description": desc, "inputSchema": schema})
 			}
 			res["result"] = object{"tools": tools}
 		case "tools/call":
 			meta, _ := p["_meta"].(object)
-			thread, _ := meta["threadId"].(string)
+			thread := client.thread(meta)
 			name, _ := p["name"].(string)
 			args, _ := p["arguments"].(object)
-			ret := object{"error": "viewer unavailable or thread missing"}
+			if args == nil {
+				args = object{}
+			}
+			ret := object{"error": "Open this exact workspace in Takt Reader and check the socket and session ID"}
 			if thread != "" && thread != "local-browser" && actions[name] != "" {
 				for k := range args {
 					if !strings.Contains(" path diagram parent line end column ", " "+k+" ") || strings.Contains(k, " ") {

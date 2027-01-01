@@ -1,7 +1,10 @@
 ---
 name: takt-reader
-description: Codex の横に Takt でコード、図解、差分を開くとき、または利用者が Takt の選択箇所について質問したときに使う。
+description: Codex、Pi、その他のエージェントの横に Takt でコード、図解、差分を開くとき、または利用者が Takt の選択箇所について質問したときに使う。
 ---
+
+Pi 拡張ではツール名に takt_ を付ける（例 takt_open_view、takt_show_diagram）。MCP ではクライアントが公開した同名のツールを使う。会話 ID はクライアント側で決まり、引数には含めない。
+
 表示要求には対象ワークスペースを確認し open_view を呼ぶ。「ここ」への質問は画面を変えず get_selection を先に呼び、拒否・古い版・会話不一致なら推測しない。lines は1始まりの両端を含む範囲。選択本文は送られない。作業ホストの同じファイルと内容版を確認する。
 
 show_code は path と line、必要なら end を指定。show_diff は HEAD と比較する既存ファイルの path を指定。resolve_symbol は Go の path、line、column（1始まりのバイト列）を渡す。意味による探索は自身でコードを調査し、確認した根拠を show_code で開く。

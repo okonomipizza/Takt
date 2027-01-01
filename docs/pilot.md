@@ -1871,3 +1871,18 @@ DJI Mic 3 の再接続後、既存の Bluetooth サービス情報で Hands-Free
 ### Takt Reader 0.1
 
 [導入と再現](../Companion/README.md)。Mac で実際の Go mcp / viewer と SwiftUI プロセスを起動し、一時 Git と一時 DB で直接呼び出し、隔離した Codex App Server 経由とも成功。コード表示要求、共有オフと範囲外拒否、図の親子作成、別会話の Diff、他会話の図への変更拒否、元の図 UUID と件数の復元を検査した。SQLite 再オープン試験、Go テスト成功。画面描画の目視、モデルを介した通常会話、製品版経路での SSH と VM は未確認。
+
+## Reader — standalone source build and session recovery
+
+The current entry point is Companion/TaktReader.swift. Use bash Companion/build.sh.
+Earlier entries describe the retired interactive client. The Reader uses viewer,
+mcp and the read-only stdio fixture. The former job, shell, agent and local daemon
+commands are no longer part of the Go binary.
+
+On macOS, Companion/build.sh --sessions passed, including the stale snippet,
+disconnected binding, SQLite read-only failure and retry cases. The diagram
+history suite and all ten layout fixtures passed. The local Codex A/B/A test
+restored the selection even though the isolated client logged a Responses
+WebSocket connection error. No model turn was requested. Generic MCP, the
+offline Pi integration, Go tests and go vet passed. The Linux amd64 cross-build
+succeeded. No remote deployment or physical SSH authentication was tested here.

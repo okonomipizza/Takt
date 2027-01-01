@@ -60,8 +60,7 @@ import SwiftUI
             throw Failure("図解または参照先の版が不正です。")
         }
         let id = UUID()
-        try db.run("SAVEPOINT add_diagram")
-        do {
+        return try db.transaction {
             if let parent { try require(parent) }
             try db.run("""
                 INSERT INTO companion_diagrams(scope,id,parent,title,artifact,revisions,camera)
@@ -69,12 +68,7 @@ import SwiftUI
                 """, [scope,id.uuidString,parent?.uuidString ?? "",diagram.title,
                       payload,try json(revisions),try json(Camera())])
             try select(id)
-            try db.run("RELEASE add_diagram")
             return id
-        } catch {
-            _ = try? db.run("ROLLBACK TO add_diagram")
-            _ = try? db.run("RELEASE add_diagram")
-            throw error
         }
     }
 

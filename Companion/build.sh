@@ -2,17 +2,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 dir=$(mktemp -d)
-trap 'rm -f "$dir/Model.swift" "$dir/sessions" "$dir/Parts.swift"; rmdir "$dir"' EXIT
-{
-echo 'import Foundation'
-echo 'import SQLite3'
-sed -n '/^struct Failure: /,/^}/p; /^enum WorkspacePath {/,/^}/p' Sources/Core.swift
-sed -n '/^final class Connection {/,/^}/p' Sources/History.swift
-sed -n '1,/^struct VisualReply {/p' Sources/Artifact.swift | sed '$d'
-sed -n '/^struct LineIndex {/,/^}/p; /^struct PatchRow {/,/^}/p' Sources/Patch.swift
-} > "$dir/Parts.swift"
+trap 'rm -f "$dir/sessions"; rmdir "$dir"' EXIT
+core=(Sources/{Core,Connection,Artifact,LineIndex,PatchRow}.swift)
+reader=("${core[@]}" Sources/{CompanionDiagrams,SourceReader}.swift Companion/DiagramKit.swift Companion/Reader.swift Companion/{Model,Services,Views}/*.swift)
 if [ "${1:-}" = "--diagrams" ]; then
-  swiftc -swift-version 6 -parse-as-library "$dir/Parts.swift" Companion/DiagramKit.swift Tests/Companion/DiagramKitTest.swift -o "$dir/sessions"
+  swiftc -swift-version 6 -parse-as-library "${core[@]}" Companion/DiagramKit.swift Tests/Companion/DiagramKitTest.swift -o "$dir/sessions"
   shift
   "$dir/sessions" "$@"
   exit
@@ -21,12 +15,11 @@ bash Companion/Syntax/build.sh
 syntax=.build/reader-syntax
 flags=(-DTAKT_SYNTAX -import-objc-header Companion/Syntax/Ink.h "$syntax/syntax.a")
 if [ "${1:-}" = "--sessions" ]; then
-  sed '/^@main struct TaktReader/,$d' Companion/Reader.swift > "$dir/Model.swift"
-  swiftc "${flags[@]}" -swift-version 6 -parse-as-library "$dir/Parts.swift" Sources/{CompanionDiagrams,SourceReader}.swift Companion/DiagramKit.swift "$dir/Model.swift" Tests/Companion/Sessions.swift -o "$dir/sessions"
+  swiftc "${flags[@]}" -swift-version 6 -parse-as-library "${reader[@]}" Tests/Companion/Sessions.swift -o "$dir/sessions"
   TAKT_SYNTAX_TEST_DIR="$PWD/$syntax" "$dir/sessions"
   exit
 fi
-swiftc "${flags[@]}" -swift-version 6 -parse-as-library "$dir/Parts.swift" Sources/{CompanionDiagrams,SourceReader}.swift Companion/DiagramKit.swift Companion/Reader.swift -o ../TaktReader
+swiftc "${flags[@]}" -swift-version 6 -parse-as-library "${reader[@]}" Companion/TaktReader.swift -o ../TaktReader
 (cd Server && nix-shell -p go --run 'go build -o ../../takt-companion-server .')
 app=../TaktReader.app/Contents
 mkdir -p "$app/MacOS" "$app/Resources"

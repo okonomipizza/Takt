@@ -52,6 +52,10 @@ with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
             return data
         call('open_view')
         assert call('show_code',path='sample.go',line=2)['path']=='sample.go'
+        call('show_code','B',path='sample.go',line=1)
+        call('show_code','A',fail=True,path='sample.go',line=999)
+        assert call('get_view_state','B')['path']=='sample.go'
+        assert call('open_view','A')['path']=='sample.go'
         call('get_selection',fail=True)
         call('show_code',fail=True,path='../file')
         d=json.dumps(dict(schemaVersion=1,type='artifact',format='diagram',id='a',title='Demo',content=dict(nodes=[dict(id='one',label='Next',file='sample.go',line=2)],edges=[])))
@@ -69,6 +73,15 @@ with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
             example['content']['nodes'][0].update(file='sample.go',line=2)
             result=call('show_diagram',diagram=json.dumps(example,ensure_ascii=False))
             assert result['diagramId'] and call('open_view')['count']==count
+        if real:
+            import sqlite3
+            with sqlite3.connect(str(Path(tmp)/'reader.sqlite')) as db:
+                saved={r[0] for r in db.execute('select substr(scope,37) from views')}
+                assert set(ids.values()).issubset(saved), 'Codex session IDs changed'
+        if '--agents' in sys.argv:
+            from agents import probe
+            probe(server, root, sock, tmp, d)
+            assert call('open_view')['count']==12
         print('PASS')
     finally:
         mcp.stdin.close()

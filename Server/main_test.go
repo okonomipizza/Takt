@@ -23,7 +23,7 @@ func TestRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	s := server{root, "test", nil}
+	s := server{root: root, boot: "test"}
 	for _, name := range []string{"../hello.swift", ".env", "secret.pem", "alias", "/tmp/x"} {
 		if _, e := s.handle(request{Method: "read", Path: name}); e != "denied" {
 			t.Fatal(name, e)

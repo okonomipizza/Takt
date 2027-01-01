@@ -34,7 +34,7 @@ command = "/home/dev/.local/bin/takt-reader"
 args = ["mcp", "/home/dev/project", "/home/dev/.local/state/takt-reader/view.sock"]
 ```
 
-Git と gopls は作業ホストの PATH に必要。現在の Go 定義検索は選択した語の先頭を使う。自動再接続は未実装。既存ファイルを読み込める場合の HEAD 比較に限定。新規・削除専用表示は未対応。図解は縦のノード一覧と辺の表示。トラックパッドのネイティブスワイプは未確認。会話追従はツール呼び出し時。履歴 DB は旧版と別でバックアップ連携は未対応。
+Git と gopls は作業ホストの PATH に必要。現在の Go 定義検索は選択した語の先頭を使う。既存ファイルを読み込める場合の HEAD 比較に限定。新規・削除専用表示は未対応。トラックパッドのネイティブスワイプは未確認。会話追従はツール呼び出し時。履歴 DB は旧版と別でバックアップ連携は未対応。
 
 ## 回帰試験
 
@@ -55,3 +55,19 @@ bash Tests/Companion/diagrams.sh
 Reader のビルドでは Nix の tree-sitter.src と tree-sitter-grammars の各ソースを使う。Swift 側の外部パッケージは不要。構文解析器は静的にリンクし、各文法の highlights.scm とライセンスをアプリに同梱する。SSH 側での追加設定は不要。
 
 Zig と ZON（Zig 文法）、Go、Swift、JavaScript、TypeScript、TSX、Python、Rust、Nix、C、C++ を Mac 上で UTF-16 の位置を保って解析する。条件付きの一部のクエリは省略する。未対応の文法や解析上限（UTF-16 で 1,048,576 単位）を超える場合は、既存の色分け規則があればそれを使う。Diff の追加・削除色は維持する。
+
+## Pi と汎用 MCP
+
+[Pi の導入とオフライン操作](Pi/README.md)。Pi はワークスペース側の viewer と直接通信する。Codex、Pi、ほかの MCP クライアントで同じ図解仕様とコード表示を使う。会話の切替は open_view または表示操作で行う。選択取得で別の会話には移動しない。
+
+汎用クライアントは上記の MCP 設定と同じ実行ファイルを標準入出力で起動する。コマンド引数は次の順。角括弧の部分は省略できる。
+
+```text
+mcp <workspace-root> <viewer-socket> [client-name [session-id]]
+```
+
+- Codex の既存設定と会話履歴はそのまま使用できる。
+- 他のクライアントでは固有の client-name を推奨。省略時は初期化で受け取る clientInfo.name を使う。起動引数の session-id はプロセスをその会話に固定する。
+- 複数会話を1プロセスで扱う場合は session-id を固定せず、各 tools/call の params._meta に takt.dev/sessionId、sessionId、threadId のいずれかを渡す。モデルのツール引数には含めない。
+- ID を渡せない場合は会話ごとに専用の MCP プロセスを起動する。履歴の単位はプロセスとなり、再起動時に新しい履歴となる。会話間でこのプロセスを共用しない。
+- 同じ OS ユーザーの信頼できるクライアントに限定する。ID は表示と履歴の区別に使い、アクセス認証には使わない。SSH 先で新しい汎用 MCP 引数を使う場合はホスト側も最新版に更新する。

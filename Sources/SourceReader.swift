@@ -12,6 +12,7 @@ struct SourceReader: NSViewRepresentable {
     var offset:Binding<CGPoint>? = nil
     var prose = false
     var sourcePath = ""
+    var firstLine = 1
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: SourceReader
@@ -101,7 +102,7 @@ struct SourceReader: NSViewRepresentable {
         let editor = scroll.documentView as! NSTextView
         let coordinator = context.coordinator
         let dark = context.environment.colorScheme == .dark
-        let key = "\(sourcePath):\(size):\(accent):\(dark):\(diff)"
+        let key = "\(firstLine):\(sourcePath):\(size):\(accent):\(dark):\(diff)"
         let changed = text != coordinator.parent.text
         coordinator.parent = self
         func reveal() -> Bool {
@@ -156,9 +157,10 @@ struct SourceReader: NSViewRepresentable {
                 ruler.index = LineIndex(text)
                 ruler.anchor = nil
             }
+            ruler.firstLine = firstLine
             ruler.fontSize = max(9,size-2)
             ruler.ink = ink
-            let digits = max(2, String(ruler.index.starts.count).count)
+            let digits = max(2, String(firstLine + ruler.index.starts.count - 1).count)
             let sample = String(repeating: "8", count: digits) as NSString
             ruler.ruleThickness = ceil(sample.size(withAttributes: [.font:ruler.numberFont]).width) + 14
             ruler.needsDisplay = true
@@ -188,6 +190,7 @@ struct SourceReader: NSViewRepresentable {
 }
 
 private final class LineRuler:NSRulerView {
+    var firstLine = 1
     var index = LineIndex("")
     var anchor:Int?
     var fontSize:CGFloat = 12
@@ -225,7 +228,7 @@ private final class LineRuler:NSRulerView {
             let box = CGRect(x:0,y:local.minY,width:bounds.width,height:local.height)
             hits.append((box,i))
             let isSelected = selection.length > 0 && NSIntersectionRange(selection,index.selection(i,i)!).length > 0
-            let label = NSAttributedString(string:String(i+1),attributes:[.font:font,.foregroundColor:isSelected ? ink : NSColor.secondaryLabelColor])
+            let label = NSAttributedString(string:String(firstLine+i),attributes:[.font:font,.foregroundColor:isSelected ? ink : NSColor.secondaryLabelColor])
             let scale = window?.backingScaleFactor ?? 2
             let top = ((box.midY - label.size().height / 2) * scale).rounded() / scale
             label.draw(at:NSPoint(x:bounds.maxX-label.size().width-7,y:top))

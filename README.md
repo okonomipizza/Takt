@@ -1,6 +1,6 @@
 # Takt Reader
 
-A macOS companion for Codex that lets you read code, Git diffs, and diagrams side by side with your conversation, locally or over SSH.
+A macOS companion for Codex, Pi, and other MCP clients that lets you read code, Git diffs, and diagrams side by side with your conversation, locally or over SSH.
 
 ## Build from source
 

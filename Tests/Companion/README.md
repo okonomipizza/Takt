@@ -8,8 +8,7 @@ mkdir -p "$d/fixture" "$d/home"
 cp Tests/Companion/sample.txt "$d/fixture/sample.go"
 echo 'module example.invalid/demo' > "$d/fixture/go.mod"
 printf '[mcp_servers.takt_probe]\ncommand = "%s/probe"\n' "$d" > "$d/home/config.toml"
-(echo 'import Foundation'; sed -n '/^struct LineIndex {/,/^}/p' Sources/Patch.swift) > "$d/LineIndex.swift"
-swiftc -swift-version 6 -parse-as-library Sources/SourceReader.swift "$d/LineIndex.swift" Tests/Companion/Reader.swift -o "$d/reader"
+swiftc -swift-version 6 -parse-as-library Sources/SourceReader.swift Sources/LineIndex.swift Tests/Companion/Reader.swift -o "$d/reader"
 (cd Server && nix-shell -p go --run "go build -o $d/probe ../Tests/Companion/probe.go && go build -o $d/takt-server .")
 python3 Tests/Companion/check.py "$d" "$d/reader"
 ```
