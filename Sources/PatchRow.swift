@@ -5,9 +5,10 @@ struct PatchRow {
         let number: Int
         let text: String
         let patchLine:Int
+        var noNewline = false
     }
-    let left: Line?
-    let right: Line?
+    var left: Line?
+    var right: Line?
     let changed: Bool
     let header: String?
 
@@ -24,6 +25,7 @@ struct PatchRow {
             added.removeAll()
         }
         for (index,line) in patch.components(separatedBy:"\n").enumerated() {
+            if line.hasPrefix("diff --git ") {flush();active = false;continue}
             if line.hasPrefix("@@ ") {
                 flush()
                 let parts = line.split(separator:" ")
@@ -48,8 +50,12 @@ struct PatchRow {
                 old += 1
                 new += 1
             case "\\":
-                if !added.isEmpty { added.append(Line(number:new-1,text:line,patchLine:index)) }
-                else if !removed.isEmpty { removed.append(Line(number:old-1,text:line,patchLine:index)) }
+                if !added.isEmpty { added[added.count-1].noNewline = true }
+                else if !removed.isEmpty { removed[removed.count-1].noNewline = true }
+                else if !rows.isEmpty {
+                    rows[rows.count-1].left?.noNewline = true
+                    rows[rows.count-1].right?.noNewline = true
+                }
             default: break
             }
         }

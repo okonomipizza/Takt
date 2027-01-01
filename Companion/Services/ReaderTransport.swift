@@ -8,12 +8,22 @@ struct FileItem: Decodable {
 struct Packet: Decodable, Sendable {
   struct Args: Decodable, Sendable {
     var path, diagram, parent, expected, snippetID: String?
+    var lane, requestID, pendingID: String?
+    var preview,ignore: Bool?
+    var originVersion:String?
     var line, end: Int?
   }
   var thread, action, text, error, ready, version: String?
+  var canDefer: Bool?
   var ack: String?
   var args: Args?
   var versions: [String: String]?
+  var branch, head, patchVersion, gitError: String?
+  var changes: [GitChange]?
+  var features: [String]?
+  var target:Hit?
+  var hits: [Hit]?
+  var partial: Bool?
   var files: [FileItem]?
 }
 
@@ -25,10 +35,8 @@ extension Model {
     do { try input.fileHandleForWriting.write(contentsOf: bytes + Data([10])) }
     catch { status = "Reader への送信に失敗しました" }
   }
-  func request(_ action: String, _ args: Dict) {
-    send(["thread": thread.isEmpty ? "local-browser" : thread, "action": action, "args": args])
-  }
   func cancelSnippet() {
+    cancelRequest("snippet")
     snippetID = nil
     snippet = nil
   }
@@ -42,6 +50,8 @@ extension Model {
   func accept(_ p: Packet) throws {
     if let root = p.ready {
       if let remote, root != remote.root { throw Failure("SSH の表示先が一致しません") }
+      features = Set(p.features ?? [])
+      changes = []; gitError = nil; branch = nil
       workspace = root
       host = try key(
         remote.map { "ssh:" + $0.destination }
@@ -75,6 +85,17 @@ extension Model {
       status = "接続済み"
       return
     }
+    guard consume(p) else { return }
+    if p.ack == nil && p.action == "search" {
+      guard p.thread == thread, lookup?.remote == true else {return}
+      hits = p.hits ?? []
+      searchNote = p.error ?? (p.partial == true ? "一部のみ · 走査上限または読取対象外あり" : "\(hits.count) 件")
+      return
+    }
+    if p.ack == nil && p.action == "observe" {
+      if p.thread == thread { applyObservation(p) }
+      return
+    }
     var result: Dict = ["reply": p.ack ?? ""]
     defer { if p.ack != nil { send(result) } }
     do {
@@ -87,12 +108,25 @@ extension Model {
       if p.ack == nil, !thread.isEmpty, p.thread != thread { return }
       if let id = p.args?.snippetID, id != snippetID { return }
       if let e = p.error { throw Failure(e) }
-      guard let id = p.thread, !id.isEmpty, let action = p.action else {
+      guard var id = p.thread, !id.isEmpty, let action = p.action else {
         throw Failure("会話を特定できません")
+      }
+      if p.ack != nil && ["open_view","show_diagram","show_code","show_diff"].contains(action) && shouldHold() {
+        result.merge(try hold(p,thread:id,action:action)) { _,new in new }
+        return
+      }
+      var accepted: UUID?
+      if p.ack == nil, let raw = p.args?.pendingID {
+        guard let item = pending.first(where:{$0.id.uuidString == raw}) else { return }
+        guard item.version == p.version, item.path == p.args?.path, item.action == action else {
+          throw Failure("保留中にファイルが変更されました")
+        }
+        id = item.thread
+        accepted = item.id
       }
       let switched = id != thread
       if switched {
-        guard p.ack != nil || (thread.isEmpty && id == "local-browser"),
+        guard accepted != nil || p.ack != nil || (thread.isEmpty && id == "local-browser"),
           !["get_selection", "get_view_state", "resolve_symbol"].contains(action)
         else { throw Failure("対象の会話が開かれていません") }
       }
@@ -104,8 +138,8 @@ extension Model {
         try restoreSession()
 
       case "show_code", "show_diff":
-        if let expected = a?.expected, expected != p.version { throw Failure("図の作成時からファイルが変わりました") }
-        if a?.expected != nil {
+        if let expected = a?.expected, expected != p.version { throw Failure("参照時からファイルが変わりました") }
+        if a?.snippetID != nil {
           let rows = (p.text ?? "").components(separatedBy: "\n")
           let start = a?.line ?? 1
           let end = a?.end ?? start
@@ -128,25 +162,24 @@ extension Model {
           next = TextSelection(range: r)
         }
         if switched { try activate(id) } else if saveWarning != nil { try saveBeforeLeaving() }
+        if p.ack != nil { cancelRequest() }
         let path = a?.path ?? ""
-        let previous = reading.path == path ? reading.lastPath : reading.path
-        reading = ReadingState(path: path, text: body, version: p.version ?? "",
-                               tab: action == "show_code" ? .code : .diff,
-                               wide: action == "show_diff" && reading.wide,
-                               selection: next, lastPath: previous)
+        if action == "show_diff" {ignoreSpaces = a?.ignore == true}
+        let nextState = ReadingState(path:path, text:body, version:p.version ?? "",
+                                     tab:action == "show_code" ? .code : .diff,
+                                     wide:action == "show_diff" && reading.wide,
+                                     selection:next,diffHead:p.head,diffFocus:reading.path == path ? reading.diffFocus : 0)
+        display(nextState, requestID:p.ack == nil ? a?.requestID : nil, record:!switched)
         revealPath()
         save()
       case "show_diagram":
-        guard let raw = a?.diagram else { throw Failure("図解がありません") }
-        let parent = a?.parent.flatMap(UUID.init(uuidString:))
-        guard a?.parent == nil || parent != nil else { throw Failure("親IDが無効です") }
-        guard let artifact = Artifact.decode(raw),
-          artifact.content.nodes.allSatisfy({ $0.excerpt == nil })
-        else { throw Failure("図解にはコード本文を含めないでください") }
         let target = try diagramStore(for: id)
         try saveBeforeLeaving()
-        try target.append(raw, revisions: p.versions ?? [:], parent: parent)
+        _ = try appendDiagram(p,to:target,select:true)
+        let from = visit
         try adopt(target, thread: id)
+        if !switched && from.tab != .diagram && !from.path.isEmpty { trail.push(from) }
+        cancelRequest()
         reading.tab = .diagram
         reading.wide = false
         reading.share = false
@@ -157,14 +190,16 @@ extension Model {
         result["checkVersion"] = true
       case "resolve_symbol":
         result["definition"] = p.text
-        if p.ack == nil, let raw = p.text, raw.hasPrefix(workspace + "/") {
-          let parts = raw.dropFirst(workspace.count + 1).split(separator: ":")
-          guard parts.count >= 2, let number = Int(parts[1]) else { throw Failure("定義が見つかりません") }
-          request("show_code", ["path": String(parts[0]), "line": number])
+        if p.ack == nil {
+          guard let target = p.target, p.args?.path == reading.path,
+                p.args?.originVersion == reading.version else {throw Failure("定義を確認できません")}
+          if p.args?.preview == true {peek = target}
+          else {openDefinition(target,id:p.args?.requestID)}
         }
       default: break
       }
       status = "接続済み"
+      if let accepted { pending.removeAll { $0.id == accepted } }
       result["path"] = reading.path
       result["version"] = reading.version
       result["tab"] = reading.tab.rawValue

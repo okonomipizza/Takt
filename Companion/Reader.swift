@@ -29,10 +29,21 @@ struct Reader: View {
     }
   }
   @ObservedObject var m: Model
+  @AppStorage("diagramWidth") var panelWidth = 0.50
+  @AppStorage("diagramHeight") var panelHeight = 0.60
+  @LocalState var linkLine: Int?
+  @LocalState var nodeTap: Task<Void,Never>?
+  @LocalState var previewHidden = false
   @LocalState var position = ScrollPosition()
   func attempt(_ f: () throws -> Void) {
     do { try f() } catch { m.status = error.localizedDescription }
   }
+  @Environment(\.scenePhase) var scenePhase
+  @LocalState var compactWindow = false
+  @LocalState var selectionY: CGFloat = 0
+  @LocalState var topLine = 1
+  @LocalState var enteredFull = false
+  @AppStorage("stickyScope") var sticky = true
   @LocalState var sidebar = true
   @LocalState var sshForm: SSHSheet?
   @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -54,57 +65,89 @@ struct Reader: View {
           }
         } else if m.reading.tab == .diagram {
           diagram
-        } else if m.reading.wide {
-          split
+        } else if m.reading.tab == .diff {
+          SplitDiff(m:m)
         } else if m.reading.text.isEmpty {
           ContentUnavailableView(
             m.reading.tab == .diff ? "差分なし" : "コードを待っています",
             systemImage: "chevron.left.forwardslash.chevron.right")
         } else {
+          VStack(spacing:0) {
+            if sticky && m.reading.tab == .code {
+              VStack(alignment:.leading,spacing:0) {
+                ForEach(m.symbols.filter{$0.start < topLine && $0.end >= topLine}.suffix(2)) { row in
+                  Button { m.jump(row.start) } label: {
+                    Text(verbatim:"\(row.start)   " + row.label).font(.system(.body,design:.monospaced))
+                      .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).padding(4)
+                  }.buttonStyle(.plain).background(.bar)
+                }
+              }
+            }
           SourceReader(
             text: m.reading.text, diff: m.reading.tab == .diff, size: NSFont.systemFontSize, accent: .indigo,
-            selection: $m.reading.selection, sourcePath: m.reading.path
+            selection: Binding(get:{m.reading.selection},set:{ value in
+              m.interacted()
+              m.reading.share = false
+              m.reading.selection = value
+              m.manualSelection = value != nil
+            }), offset:Binding(get:{m.reading.offset},set:{m.interacted();m.reading.offset = $0}), sourcePath:m.reading.path,
+            shared:m.reading.share, navigate:{ m.navigate(forward:$0) },
+            diagramRows:Set(m.links.filter{$0.version == m.reading.version}.map(\.line)),
+            cacheID:m.reading.version.isEmpty ? "" : m.worktree.uuidString + ":" + m.reading.path + ":" + m.reading.version,
+            onSymbols:{ m.symbols = $0 }, onVisible:{ if topLine != $0 {topLine = $0} },
+            definition:m.reading.path.hasSuffix(".go") ? { m.definition($0,preview:$1) } : nil,
+            anchor:{selectionY = $0}, onPan:{m.gesture("source",active:$0)}, didReveal:{m.reading.offset = $0}, preview:m.previewRange, onMarker:{ linkLine = $0 }
           )
+          .id(m.reading.identity)
+          .overlay {
+            GeometryReader { geo in
+              selectionTools.position(x:geo.size.width/2,y:min(max(30,selectionY > 65 ? selectionY-32 : selectionY+46),max(30,geo.size.height-30)))
+            }
+          }
+          .popover(isPresented: Binding(get:{linkLine != nil},set:{if !$0 {linkLine=nil}})) {
+            VStack(alignment:.leading) {
+              ForEach(m.links.filter{$0.version == m.reading.version && $0.line == linkLine}) { link in
+                Button(link.name + " · " + String(link.diagram.uuidString.prefix(6))) {
+                  linkLine = nil
+                  m.openLink(link)
+                }
+              }
+            }.padding()
+          }
           .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+          }
         }
       }
 
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
       .padding(m.reading.tab == .diagram || m.reading.wide ? 12 : 5)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+      .background(Color(nsColor:.textBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
       .clipShape(RoundedRectangle(cornerRadius: 14))
   }
   var body: some View {
-    VStack(spacing: 12) {
-      HStack {
-        if m.process.executableURL == nil { Button("フォルダを選択") { m.choose { showingFiles = true } } }
-        if !m.reading.wide {
-          Button {
-            sidebar.toggle()
-          } label: {
-            Image(systemName: "sidebar.left").foregroundStyle(
-              sidebar ? Color.accentColor : Color.primary)
-          }.help("プロジェクトとファイル").accessibilityLabel("プロジェクトとファイル").keyboardShortcut(
-            "e", modifiers: [.command, .option])
-          ForEach(ReaderTab.allCases, id: \.self) { tab in
-            Button(tab.title) {
-              guard m.save() else { return }
-              m.reading.share = false
-              if tab == .diagram || m.reading.path.isEmpty {
-                m.reading.tab = tab
-                m.reading.wide = false
-              } else {
-                m.request(tab == .code ? "show_code" : "show_diff", ["path": m.reading.path])
-              }
-            }.foregroundStyle(tab == m.reading.tab ? Color.indigo : Color.primary)
+    VStack(spacing: 6) {
+      notices
+      if let hit = m.peek {
+        VStack(alignment:.leading) {
+          HStack {
+            Text(verbatim:hit.path + " · " + String(hit.line)).lineLimit(1)
+            Spacer()
+            Button("定義へ") {m.openDefinition(hit)}.keyboardShortcut(.return,modifiers:.command)
+            Button("閉じる") {m.peek = nil}
           }
+          Text(verbatim:hit.excerpt ?? "").font(.system(.body,design:.monospaced)).lineLimit(6).textSelection(.enabled)
+        }.padding(8).background(.bar,in:RoundedRectangle(cornerRadius:10))
+      }
+      if let mode = m.lookup { LookupPanel(m:m,mode:mode).id(mode) }
+      if let path = m.loadingPath {
+        HStack {
+          ProgressView().controlSize(.small)
+          Text(verbatim: path).lineLimit(1).truncationMode(.middle)
+          Button("中止") { m.cancelRequest() }
         }
-        Spacer()
-        WorkspaceLocation(query:branchQuery,path:m.reading.path.isEmpty ? m.workspace : m.reading.path).id(branchQuery)
-        if m.reading.tab == .diff { Button(m.reading.wide ? "元に戻す" : "左右に拡大") { m.reading.wide.toggle() } }
       }
       GeometryReader { geo in
-        let compact = geo.size.width < 700
+        let compact = geo.size.width + 16 < 700
         ZStack(alignment: .leading) {
           HStack(spacing: 10) {
             if sidebar && !compact && !m.reading.wide { projectsPanel(compact: false) }
@@ -115,48 +158,29 @@ struct Reader: View {
             projectsPanel(compact: true).shadow(radius: 6)
           }
         }.clipShape(RoundedRectangle(cornerRadius: 16))
+          .onChange(of:compact,initial:true) { _,v in
+            compactWindow = v
+            if v && !m.reading.path.isEmpty {sidebar = false}
+          }
           .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: sidebar)
       }
-      HStack {
-        if let project = m.remote {
-          Label(project.destination, systemImage: "network").lineLimit(1)
-
-        }
-        if let warning = m.saveWarning {
-          Button(warning + " · 再試行") { m.save() }.foregroundStyle(.orange)
-        } else if let project = m.remote, let state = connections.recovery[project.destination] {
-          Text(state == .paused ? "一時停止中" : "SSH 再接続中")
-        } else { Text(m.status) }
-        Spacer()
-        Text((m.workspace as NSString).lastPathComponent).foregroundStyle(.secondary)
-        if m.reading.tab == .code && !m.reading.lastPath.isEmpty {
-          Button("戻る") { m.request("show_code", ["path": m.reading.lastPath]) }
-        }
-        if m.reading.tab == .code && m.reading.path.hasSuffix(".go") {
-          Button("定義へ") {
-            if case .selection(let r) = m.reading.selection?.indices, let n = m.range?.first {
-              let prefix = m.reading.text[..<r.lowerBound]
-              let col =
-                prefix.suffix(
-                  from: prefix.lastIndex(of: "\n").map { prefix.index(after: $0) }
-                    ?? prefix.startIndex
-                ).utf8.count + 1
-              m.request("resolve_symbol", ["path": m.reading.path, "line": n, "column": col])
-            }
-          }.disabled(m.range == nil)
-        }
-        if m.reading.tab == .code {
-          Toggle("選択を共有", isOn: $m.reading.share).toggleStyle(.switch).disabled(m.range == nil && !m.reading.share)
-        }
-      }.font(.caption)
-    }.padding().frame(minWidth: 500, minHeight: 440)
+    }.padding(8).frame(minWidth: 500, minHeight: 440)
+      .toolbar { readerToolbar }
+      .toolbar(removing:.title)
       .sheet(item: $sshForm) { sheet in
         SSHFolderPicker(knownHost:sheet.host) { project in
           showingFiles = true
           if let space = sheet.space { m.bind(space,to:project.root) } else { m.connect(project) }
         }
       }
+      .onChange(of:m.reading.identity) { _,_ in topLine = 1; m.peek = nil; m.closeLookup() }
+      .onChange(of:m.reading.tab) { _,_ in m.peek = nil; m.closeLookup(); m.manualSelection = false }
+      .onChange(of:m.scope) { _,_ in m.closeLookup() }
       .onAppear { m.start() }
+      .task(id:LinkKey(scope:m.scope,path:m.reading.path,tab:m.reading.tab,count:m.entries.count)) { m.indexLinks() }
+      .task(id:watchKey) { await monitor() }
+      .onChange(of:scenePhase) { _,phase in if phase == .active { m.observe() } }
+      .onChange(of:m.reading.tab) { _,tab in if tab == .diff { showingFiles = true } }
       .onChange(of:connections.online) { _,_ in restoreRemote() }
       .onChange(of:m.disconnected) { _,_ in restoreRemote() }
       .task(id: m.camera) {
@@ -164,13 +188,12 @@ struct Reader: View {
         if !Task.isCancelled && m.reading.tab == .diagram { m.save() }
       }
       .onChange(of: m.reading.wide) { _, wide in
-        if let w = NSApp.windows.first(where: { $0.isVisible }),
-          w.styleMask.contains(.fullScreen) != wide
-        {
-          w.toggleFullScreen(nil)
-        }
+        guard let w = NSApp.mainWindow else {return}
+        if wide { enteredFull = !w.styleMask.contains(.fullScreen) }
+        if enteredFull && w.styleMask.contains(.fullScreen) != wide { w.toggleFullScreen(nil) }
+        if !wide {enteredFull = false}
       }
-      .onExitCommand { m.reading.wide = false }
+      .onExitCommand { if m.peek != nil {m.peek = nil} else if m.lookup != nil { m.closeLookup() } else if m.manualSelection { m.manualSelection = false } else { m.reading.wide = false } }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification))
     { _ in m.reading.wide = false }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification))
@@ -185,3 +208,5 @@ struct Reader: View {
       }
   }
 }
+
+private struct LinkKey: Equatable { let scope, path:String; let tab:ReaderTab; let count:Int }

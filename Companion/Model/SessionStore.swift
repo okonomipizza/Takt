@@ -12,7 +12,12 @@ extension Model {
       FROM views v LEFT JOIN reader_sessions s ON s.scope=v.scope
       WHERE substr(v.scope,1,36)=? AND v.scope<>? ORDER BY v.rowid DESC
       """, [prefix, prefix + "local-browser"])
-    sessions = rows.map { row in
+    let saved = try db.run("""
+      SELECT substr(scope,37),title,'','0' FROM reader_sessions
+      WHERE substr(scope,1,36)=? AND scope<>? AND NOT EXISTS
+        (SELECT 1 FROM views WHERE views.scope=reader_sessions.scope)
+      """,[prefix,prefix+"local-browser"])
+    sessions = (rows+saved).map { row in
       let file = (row[2] as NSString).lastPathComponent
       let fallback = file.isEmpty ? (row[0].hasPrefix("takt:pi:") ? "Pi" : row[0].hasPrefix("takt:mcp:") ? "MCP" : "Codex") : (row[3] == "2" ? "Diff · " : "") + file
       return Session(id: row[0], title: row[1].isEmpty ? fallback : row[1])
@@ -20,6 +25,7 @@ extension Model {
   }
   func selectSession(_ id: String) {
     guard id != thread, sessions.contains(where: { $0.id == id }) else { return }
+    interacted()
     do {
       try activate(id)
       try restoreSession()
@@ -61,6 +67,10 @@ extension Model {
     try db.run(
       "INSERT OR REPLACE INTO views VALUES(?,?,?,?)",
       [scope, reading.path, String(reading.tab.rawValue), String(range?.first ?? 1)])
+    var stored = trail
+    stored.resume = visit
+    try db.run("INSERT OR REPLACE INTO reader_trails VALUES(?,?)",
+               [scope,String(decoding:try JSONEncoder().encode(stored),as:UTF8.self)])
     if let current {
       guard let store else { throw Failure("図解を保存できません") }
       try store.save(camera, for: current)
@@ -74,10 +84,16 @@ extension Model {
   }
   func load(_ id: UUID?) throws {
     guard let store else { return }
-    if let id { try store.select(id) }
+    if let id { cancelRequest(); interacted(); try store.select(id) }
     try adopt(store, thread: thread)
   }
   func clearSession() {
+    for lane in Array(requests.keys) where !lane.hasPrefix("tree:") { cancelRequest(lane) }
+    trail = Trail()
+    travel = nil
+    navigationNotice = nil
+    closeLookup(); peek = nil; symbols = []
+    manualSelection = false
     reading = ReadingState()
     thread = ""
     store = nil
@@ -102,9 +118,11 @@ extension Model {
     let history = try target.entries()
     let cursor = try target.current()
     let snapshot = try cursor.map { try target.snapshot($0) }
-    if thread != id { clearSession() }
+    let changing = thread != id
+    if changing { clearSession() }
     if current != cursor { cancelSnippet() }
     thread = id
+    if changing { try readTrail() }
     store = target
     entries = history
     current = cursor
@@ -116,10 +134,14 @@ extension Model {
       reading.tab = ReaderTab(rawValue: Int(r[1]) ?? 1) ?? .code
       reading.path = r[0]
       if reading.tab != .diagram && !r[0].isEmpty {
+        if let target = trail.resume, !target.version.isEmpty, target.path == reading.path, target.tab == reading.tab {
+          requestVisit(target)
+          return
+        }
         request(reading.tab == .diff ? "show_diff" : "show_code", ["path": r[0], "line": Int(r[2]) ?? 1])
       }
     } else {
-      if page != nil { reading.tab = .diagram }
+      if page != nil || !entries.isEmpty { reading.tab = .diagram }
       save()
     }
 

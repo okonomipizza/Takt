@@ -13,13 +13,91 @@ struct SourceReader: NSViewRepresentable {
     var prose = false
     var sourcePath = ""
     var firstLine = 1
+    var shared = false
+    var navigate: ((Bool) -> Void)?
+    var diagramRows: Set<Int> = []
+    var cacheID = ""
+    var onSymbols: (([SymbolRow]) -> Void)?
+    var onVisible: ((Int) -> Void)?
+    var definition: ((Int,Bool) -> Void)?
+    var anchor: ((CGFloat) -> Void)?
+    var onPan: ((Bool) -> Void)?
+    var didReveal: ((CGPoint) -> Void)?
+    var preview:NSRange?
+    var onMarker: ((Int) -> Void)?
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: SourceReader
         var signature = ""
+        var monitor: Any?
+        var pointer: Any?
+        var hold:Task<Void,Never>?
+        var hover:NSRange?
+        var down:Int?
+        func point(_ event:NSEvent,editor:NSTextView) -> NSEvent? {
+            if event.type == .leftMouseUp, let start = down {
+                hold?.cancel()
+                down = nil
+                if start >= 0 && event.window === editor.window {parent.definition?(start,event.modifierFlags.contains(.option))}
+                return nil
+            }
+            guard let layout = editor.layoutManager else {return event}
+            if let hover, NSMaxRange(hover) <= parent.text.utf16.count {
+                layout.removeTemporaryAttribute(.underlineStyle,forCharacterRange:hover)
+            }
+            hover = nil
+            guard editor.window != nil, event.window === editor.window, editor.window?.isKeyWindow == true,
+                  !event.modifierFlags.intersection([.command,.option]).isEmpty else {return event}
+            let p = editor.convert(event.locationInWindow,from:nil)
+            guard editor.visibleRect.contains(p),let box = editor.textContainer else {return event}
+            let q = NSPoint(x:p.x-editor.textContainerOrigin.x,y:p.y-editor.textContainerOrigin.y)
+            let glyph = layout.glyphIndex(for:q,in:box)
+            guard glyph < layout.numberOfGlyphs, layout.boundingRect(forGlyphRange:NSRange(location:glyph,length:1),in:box).contains(q) else {return event}
+            let i = layout.characterIndexForGlyph(at:glyph)
+            let text = parent.text as NSString
+            guard i < text.length else {return event}
+            let word = text.rangeOfComposedCharacterSequence(at:i)
+            let range = editor.selectionRange(forProposedRange:word,granularity:.selectByWord)
+            guard range.length>0, NSMaxRange(range) <= text.length,
+              text.substring(with:range).range(of:#"^[\p{L}_][\p{L}\p{N}_]*$"#,options:.regularExpression) != nil else {return event}
+            layout.addTemporaryAttribute(.underlineStyle,value:NSUnderlineStyle.single.rawValue,forCharacterRange:range)
+            hover = range
+            if event.type == .leftMouseDown {
+                down = range.location
+                hold = Task { [weak self] in
+                    try? await Task.sleep(for:.milliseconds(420))
+                    guard !Task.isCancelled,self?.down == range.location else {return}
+                    self?.down = -1
+                    self?.parent.definition?(range.location,true)
+                }
+                return nil
+            }
+            return event
+        }
+        func locate(_ editor:NSTextView) {
+            let r = editor.selectedRange()
+            guard r.length>0, let l = editor.layoutManager else {return}
+            let g = l.glyphIndexForCharacter(at:r.location)
+            guard g < l.numberOfGlyphs else {return}
+            let y = l.lineFragmentRect(forGlyphAt:g,effectiveRange:nil).minY + editor.textContainerOrigin.y - editor.visibleRect.minY
+            Task { @MainActor [weak self] in self?.parent.anchor?(y) }
+        }
+        var preview:NSRange?
+        var prior:CGPoint?
+        var analysis: Task<Void,Never>?
+        @objc func visible(_ note:Notification) {
+            guard let clip = note.object as? NSClipView, let view = clip.documentView as? NSTextView,
+              let ruler = view.enclosingScrollView?.verticalRulerView as? LineRuler,
+              let pos = ReadingPosition(view) else {return}
+            locate(view)
+            let line = ruler.index.line(at:pos.character)+1
+            Task { @MainActor [weak self] in self?.parent.onVisible?(line) }
+        }
         var replacing = false
         init(_ view: SourceReader) { parent = view }
+        @objc func startPan(_ notification:Notification) {parent.onPan?(true)}
         @objc func scrolled(_ notification:Notification) {
+            parent.onPan?(false)
             guard let scroll = notification.object as? NSScrollView else {return}
             let origin = scroll.contentView.bounds.origin
             parent.offset?.wrappedValue = CGPoint(x:max(0,origin.x),y:max(0,origin.y))
@@ -28,14 +106,55 @@ struct SourceReader: NSViewRepresentable {
             guard !replacing, let editor = notification.object as? NSTextView,
                   let range = Range(editor.selectedRange(),in:parent.text) else { return }
             editor.enclosingScrollView?.verticalRulerView?.needsDisplay = true
+            locate(editor)
             parent.selection = range.isEmpty ? nil : TextSelection(range:range)
         }
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+    static func dismantleNSView(_ view:NSScrollView, coordinator:Coordinator) {
+        coordinator.analysis?.cancel()
+        coordinator.hold?.cancel()
+        coordinator.parent.onPan?(false)
+        if let pointer = coordinator.pointer {NSEvent.removeMonitor(pointer)}
+        if let monitor = coordinator.monitor { NSEvent.removeMonitor(monitor) }
+        NotificationCenter.default.removeObserver(coordinator)
+    }
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         let editor = scroll.documentView as! NSTextView
+        if definition != nil {
+            let c = context.coordinator
+            c.pointer = NSEvent.addLocalMonitorForEvents(matching:[.mouseMoved,.flagsChanged,.leftMouseDown,.leftMouseUp]) { [weak c,weak editor] event in
+                guard let c, let editor else {return event}
+                return c.point(event,editor:editor)
+            }
+        }
+        if navigate != nil {
+            let coordinator = context.coordinator
+            var motion = EdgeSwipe()
+            coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching:.scrollWheel) { [weak scroll, weak coordinator] event in
+                guard let scroll, let window = scroll.window, window === event.window,
+                      event.hasPreciseScrollingDeltas, !event.phase.isEmpty, event.momentumPhase.isEmpty,
+                      window.attachedSheet == nil, window.isKeyWindow,
+                      scroll.bounds.contains(scroll.convert(event.locationInWindow,from:nil)) else { return event }
+                let view = scroll.contentView
+                if event.phase.contains(.began) {
+                    motion = EdgeSwipe(left:view.bounds.minX <= 1,
+                                       right:view.bounds.maxX >= view.documentRect.maxX - 1)
+                }
+                if let forward = motion.move(event.scrollingDeltaX,event.scrollingDeltaY) {
+                    coordinator?.parent.navigate?(forward)
+                    return nil
+                }
+                return event
+            }
+        }
+        if onVisible != nil {
+            scroll.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(context.coordinator,selector:#selector(Coordinator.visible(_:)),name:NSView.boundsDidChangeNotification,object:scroll.contentView)
+        }
         if offset != nil {
+            NotificationCenter.default.addObserver(context.coordinator,selector:#selector(Coordinator.startPan(_:)),name:NSScrollView.willStartLiveScrollNotification,object:scroll)
             NotificationCenter.default.addObserver(context.coordinator,selector:#selector(Coordinator.scrolled(_:)),name:NSScrollView.didEndLiveScrollNotification,object:scroll)
         }
         scroll.borderType = .noBorder
@@ -102,9 +221,14 @@ struct SourceReader: NSViewRepresentable {
         let editor = scroll.documentView as! NSTextView
         let coordinator = context.coordinator
         let dark = context.environment.colorScheme == .dark
-        let key = "\(firstLine):\(sourcePath):\(size):\(accent):\(dark):\(diff)"
+        if let ruler = scroll.verticalRulerView as? LineRuler {
+            ruler.onMarker = onMarker
+            if ruler.diagramRows != diagramRows { ruler.diagramRows = diagramRows; ruler.needsDisplay = true }
+        }
+        let key = "\(cacheID):\(diagramRows.isEmpty):\(shared):\(firstLine):\(sourcePath):\(size):\(accent):\(dark):\(diff)"
         let changed = text != coordinator.parent.text
         coordinator.parent = self
+        let initialRestore = coordinator.signature.isEmpty && (offset?.wrappedValue ?? .zero) != .zero
         func reveal() -> Bool {
             guard case .selection(let selected) = selection?.indices else {return false}
             let range = NSRange(selected,in:text)
@@ -112,11 +236,31 @@ struct SourceReader: NSViewRepresentable {
                 coordinator.replacing = true
                 editor.setSelectedRange(range)
                 editor.scrollRangeToVisible(range)
+                if !initialRestore {
+                    DispatchQueue.main.async { [weak scroll,weak coordinator] in
+                        guard let scroll else {return}
+                        coordinator?.parent.didReveal?(scroll.contentView.bounds.origin)
+                    }
+                }
                 coordinator.replacing = false
             }
             return true
         }
         if !changed && key == coordinator.signature {
+            if preview != coordinator.preview {
+                if let old = coordinator.preview {
+                    editor.layoutManager?.removeTemporaryAttribute(.backgroundColor,forCharacterRange:old)
+                }
+                coordinator.preview = preview
+                if let preview, NSMaxRange(preview) <= text.utf16.count {
+                    if coordinator.prior == nil {coordinator.prior = scroll.contentView.bounds.origin}
+                    editor.layoutManager?.addTemporaryAttribute(.backgroundColor,value:NSColor.systemYellow.withAlphaComponent(0.4),forCharacterRange:preview)
+                    editor.scrollRangeToVisible(preview)
+                } else if let prior = coordinator.prior {
+                    scroll.contentView.scroll(to:prior)
+                    coordinator.prior = nil
+                }
+            }
             if reveal() {return}
             if selection == nil && editor.selectedRange().length != 0 {
                 coordinator.replacing = true
@@ -147,7 +291,25 @@ struct SourceReader: NSViewRepresentable {
                 output.addAttributes([.foregroundColor:color,.backgroundColor:color.withAlphaComponent(0.12)],range:r)
             }
         }
-        if !sourcePath.isEmpty && !diff { SourceInk.apply(output,path:sourcePath,dark:dark) } else if !prose && !diff,let keywords = try? NSRegularExpression(pattern:#"\b(class|let|var|func|async|case|guard|return|struct|if|else|enum|throw|try|import|final|private|public|await|throws|for|switch|protocol|actor)\b"#) {
+        coordinator.analysis?.cancel()
+        if !sourcePath.isEmpty && !diff {
+            #if TAKT_SYNTAX
+            let ext = (sourcePath as NSString).pathExtension.lowercased()
+            coordinator.analysis = Task { @MainActor [weak editor,weak coordinator] in
+                let result = await InkStore.shared.read(text,ext:ext,key:cacheID)
+                guard !Task.isCancelled, let editor, let coordinator, coordinator.signature == key,
+                      let storage = editor.textStorage, storage.length == text.utf16.count else { return }
+                coordinator.replacing = true
+                storage.beginEditing()
+                TreeInk.paint(storage,result,dark:dark)
+                storage.endEditing()
+                coordinator.replacing = false
+                coordinator.parent.onSymbols?(result.rows)
+            }
+            #else
+            SourceInk.apply(output,path:sourcePath,dark:dark)
+            #endif
+        } else if !prose && !diff,let keywords = try? NSRegularExpression(pattern:#"\b(class|let|var|func|async|case|guard|return|struct|if|else|enum|throw|try|import|final|private|public|await|throws|for|switch|protocol|actor)\b"#) {
             keywords.enumerateMatches(in:text,range:whole) { m,_,_ in
                 if let m { output.addAttribute(.foregroundColor,value:ink,range:m.range) }
             }
@@ -157,12 +319,13 @@ struct SourceReader: NSViewRepresentable {
                 ruler.index = LineIndex(text)
                 ruler.anchor = nil
             }
+            ruler.shared = shared
             ruler.firstLine = firstLine
             ruler.fontSize = max(9,size-2)
             ruler.ink = ink
             let digits = max(2, String(firstLine + ruler.index.starts.count - 1).count)
             let sample = String(repeating: "8", count: digits) as NSString
-            ruler.ruleThickness = ceil(sample.size(withAttributes: [.font:ruler.numberFont]).width) + 14
+            ruler.ruleThickness = ceil(sample.size(withAttributes: [.font:ruler.numberFont]).width) + (diagramRows.isEmpty ? 14 : 28)
             ruler.needsDisplay = true
             editor.textContainerInset = NSSize(width:prose ? 6 : 4,height:7)
             ruler.needsDisplay = true
@@ -190,6 +353,9 @@ struct SourceReader: NSViewRepresentable {
 }
 
 private final class LineRuler:NSRulerView {
+    var diagramRows: Set<Int> = []
+    var onMarker: ((Int) -> Void)?
+    var shared = false
     var firstLine = 1
     var index = LineIndex("")
     var anchor:Int?
@@ -228,6 +394,14 @@ private final class LineRuler:NSRulerView {
             let box = CGRect(x:0,y:local.minY,width:bounds.width,height:local.height)
             hits.append((box,i))
             let isSelected = selection.length > 0 && NSIntersectionRange(selection,index.selection(i,i)!).length > 0
+            if diagramRows.contains(i+1) {
+                ink.setFill()
+                NSBezierPath(ovalIn:NSRect(x:5,y:box.midY-4,width:8,height:8)).fill()
+            }
+            if shared && isSelected {
+                ink.setFill()
+                NSRect(x:0,y:box.minY,width:3,height:box.height).fill()
+            }
             let label = NSAttributedString(string:String(firstLine+i),attributes:[.font:font,.foregroundColor:isSelected ? ink : NSColor.secondaryLabelColor])
             let scale = window?.backingScaleFactor ?? 2
             let top = ((box.midY - label.size().height / 2) * scale).rounded() / scale
@@ -237,6 +411,7 @@ private final class LineRuler:NSRulerView {
     override func mouseDown(with event:NSEvent) {
         let pt = convert(event.locationInWindow,from:nil)
         guard let editor = clientView as? NSTextView,let line = hits.first(where:{$0.0.contains(pt)})?.1 else {return}
+        if pt.x < 17 && diagramRows.contains(line+1) { onMarker?(line+1); return }
         if anchor == nil || !event.modifierFlags.contains(.shift) {anchor = line}
         guard let range = index.selection(anchor ?? line,line) else {return}
         editor.window?.makeFirstResponder(editor)
@@ -315,24 +490,90 @@ enum SourceInk {
     }
 }
 
+struct SymbolRow: Identifiable, Sendable, Equatable {
+    let start,end:Int
+    let label:String
+    let id:Int
+}
+
 #if TAKT_SYNTAX
+actor InkStore {
+    static let shared = InkStore()
+    private var order = [String]()
+    private var items = [String:(TreeInk.Analysis,Int)]()
+    private(set) var bytes = 0, parses = 0
+    func read(_ text:String,ext:String,key:String) -> TreeInk.Analysis {
+        if Task.isCancelled {return .init()}
+        let id = ext + ":" + key
+        if let hit = items[id] {
+            order.removeAll{$0 == id}; order.append(id)
+            return hit.0
+        }
+        parses += 1
+        let value = TreeInk.analyze(text,ext:ext)
+        let size = value.colors.count + value.rows.reduce(0){$0+96+$1.label.utf8.count} + id.utf8.count + 256
+        let limit = 16*1024*1024
+        if !key.isEmpty && size <= limit && !Task.isCancelled {
+            while bytes + size > limit || order.count >= 256 {
+                bytes -= items.removeValue(forKey:order.removeFirst())?.1 ?? 0
+            }
+            items[id] = (value,size); bytes += size; order.append(id)
+        }
+        return value
+    }
+}
 enum TreeInk {
     static let languages = ["zig":"zig","zon":"zig","go":"go","swift":"swift","py":"python","pyi":"python","rs":"rust","nix":"nix","ts":"typescript","cts":"typescript","mts":"typescript","tsx":"tsx","js":"javascript","jsx":"javascript","mjs":"javascript","cjs":"javascript","c":"c","h":"c","cc":"cpp","cpp":"cpp","hpp":"cpp","cxx":"cpp"]
+    struct Analysis: Sendable {
+        var colors = [UInt8]()
+        var rows = [SymbolRow]()
+    }
     static func apply(_ output:NSMutableAttributedString,ext:String,dark:Bool) -> Bool {
-        guard let language = languages[ext], output.length > 0, output.length <= 1048576 else { return false }
+        let result = analyze(output.string,ext:ext)
+        paint(output,result,dark:dark)
+        return !result.colors.isEmpty
+    }
+    static func analyze(_ source:String, ext:String) -> Analysis {
+        let length = source.utf16.count
+        guard length > 0, length <= 1048576 else { return Analysis() }
+        guard let language = languages[ext] else { return fallback(source,ext:ext) }
+        var decl = [TaktDecl](repeating:TaktDecl(),count:4096)
+        var count:UInt32 = 0
         let base = ProcessInfo.processInfo.environment["TAKT_SYNTAX_TEST_DIR"].map { URL(fileURLWithPath:$0) } ?? Bundle.main.resourceURL
-        guard let base else { return false }
+        guard let base else { return fallback(source,ext:ext) }
         var queries = [language]
         if language == "tsx" || language == "typescript" { queries = ["javascript","typescript"] }
         if language == "cpp" { queries = ["c","cpp"] }
-        let text = Array(output.string.utf16)
+        let text = Array(source.utf16)
         var colors = [UInt8](repeating:0,count:text.count)
         var ok = false
         for name in queries {
             guard let query = try? String(contentsOf:base.appendingPathComponent(name+".scm"),encoding:.utf8) else { continue }
-            if takt_highlight(language,query,text,UInt32(text.count),&colors) != 0 { ok = true }
+            if takt_highlight(language,query,text,UInt32(text.count),&colors,&decl,4096,&count) != 0 { ok = true }
         }
-        guard ok else { return false }
+        guard ok else { return fallback(source,ext:ext) }
+        let rows = decl.prefix(Int(count)).compactMap { d -> SymbolRow? in
+            let a = Int(d.offset), b = min(Int(d.limit),a+150)
+            guard a < b, b <= text.count else {return nil}
+            let line = String(decoding:text[a..<b].prefix{$0 != 10 && $0 != 13},as:UTF16.self)
+            return SymbolRow(start:Int(d.start),end:Int(d.end),label:line, id:a)
+        }
+        return Analysis(colors:colors,rows:rows)
+    }
+    static func fallback(_ text:String,ext:String) -> Analysis {
+        guard let regex = ext == "go" ? GoInk.tokens : SourceInk.grammars[ext] else {return Analysis()}
+        var colors = [UInt8](repeating:0,count:text.utf16.count)
+        regex.enumerateMatches(in:text,range:NSRange(location:0,length:colors.count)) { match,_,_ in
+            guard let match else {return}
+            for i in 1..<match.numberOfRanges where match.range(at:i).location != NSNotFound {
+                for j in match.range.location..<NSMaxRange(match.range) {colors[j] = UInt8(i)}
+                break
+            }
+        }
+        return Analysis(colors:colors)
+    }
+    static func paint(_ output:NSMutableAttributedString,_ result:Analysis,dark:Bool) {
+        let colors = result.colors
         let palette = GoInk.palette(dark)
         var start = 0
         while start < colors.count {
@@ -344,7 +585,19 @@ enum TreeInk {
             }
             start = end
         }
-        return true
     }
 }
 #endif
+
+private struct EdgeSwipe {
+    var left = false, right = false
+    var x: CGFloat = 0, y: CGFloat = 0
+    mutating func move(_ dx:CGFloat, _ dy:CGFloat) -> Bool? {
+        x += dx
+        y += dy
+        if abs(y) > 12 && abs(y) > abs(x) { left = false; right = false }
+        guard abs(x) > 64, abs(x) > abs(y)*2, x < 0 ? right : left else { return nil }
+        left = false; right = false
+        return x < 0
+    }
+}

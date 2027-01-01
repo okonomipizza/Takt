@@ -53,7 +53,7 @@ import SwiftUI
     }
 
     @discardableResult
-    func append(_ payload: String, revisions: [String:String], parent: UUID? = nil) throws -> UUID {
+    func append(_ payload: String, revisions: [String:String], parent: UUID? = nil, selectNew: Bool = true) throws -> UUID {
         guard let diagram = Artifact.decode(payload), diagram.format == "diagram",
               Set(diagram.content.nodes.compactMap(\.file)) == Set(revisions.keys),
               revisions.values.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 256 }) else {
@@ -67,7 +67,7 @@ import SwiftUI
                 VALUES(?,?,NULLIF(?,''),?,?,?,?)
                 """, [scope,id.uuidString,parent?.uuidString ?? "",diagram.title,
                       payload,try json(revisions),try json(Camera())])
-            try select(id)
+            if selectNew { try select(id) }
             return id
         }
     }
@@ -75,6 +75,18 @@ import SwiftUI
     private func require(_ id: UUID) throws {
         guard try !db.run("SELECT 1 FROM companion_diagrams WHERE scope=? AND id=?",
                           [scope,id.uuidString]).isEmpty else { throw Failure("この会話に図解がありません。") }
+    }
+
+    // Filter inside SQLite. Only the current file's metadata crosses into Swift.
+    func references(to path:String) throws -> [[String]] {
+        try db.run("""
+            SELECT d.id, n.value ->> '$.id', d.title, n.value ->> '$.label',
+                   coalesce(n.value ->> '$.line',1), n.value ->> '$.endLine', r.value
+            FROM companion_diagrams AS d,
+                 json_each(d.artifact,'$.content.nodes') AS n, json_each(d.revisions) AS r
+            WHERE d.scope=? AND r.key=? AND n.value ->> '$.file'=r.key
+            ORDER BY d.seq DESC,n.key
+            """,[scope,path])
     }
 
     func entries() throws -> [Entry] {

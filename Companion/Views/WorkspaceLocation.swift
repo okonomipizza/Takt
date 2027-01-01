@@ -46,10 +46,8 @@ struct BranchQuery: Hashable, Sendable {
 }
 
 struct WorkspaceLocation: View {
-  let query: BranchQuery?
+  let branch: String?
   let path: String
-  @LocalState private var branch: String?
-  @LocalState private var refresh = 0
   var body: some View {
     VStack(alignment:.trailing,spacing:2) {
       if let branch {
@@ -60,16 +58,5 @@ struct WorkspaceLocation: View {
       }
       Text(verbatim:path).truncationMode(.middle).help(path)
     }.lineLimit(1)
-      .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in refresh += 1 }
-      .task(id:Key(query:query,refresh:refresh)) {
-        guard let query else { branch = nil; return }
-        repeat {
-          let value = await query.read()
-          guard !Task.isCancelled else { return }
-          branch = value
-          do { try await Task.sleep(for:.seconds(10)) } catch { return }
-        } while !Task.isCancelled
-      }
   }
-  private struct Key: Equatable { let query:BranchQuery?; let refresh:Int }
 }

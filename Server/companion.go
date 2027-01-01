@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -129,40 +130,46 @@ func companion(a []string) error {
 				}
 			}
 		}()
+		var write sync.Mutex
+		emit := func(m object) { write.Lock(); defer write.Unlock(); out.Encode(m) }
+		q := newViewQueue(func(ctx context.Context, m object) error { return s.prepareView(ctx, m, true) }, emit)
+		defer q.close()
 		lines := make(chan object)
+		emit(object{"ready": root, "features": []string{"cancel", "observe", "patch", "search", "definition"}})
 		go func() {
 			defer close(lines)
 			for in.Scan() {
 				var m object
-				if json.Unmarshal(in.Bytes(), &m) == nil {
-					lines <- m
+				if json.Unmarshal(in.Bytes(), &m) != nil || m == nil {
+					continue
+				}
+				if m["reply"] == nil {
+					q.submit(m)
+					continue
+				}
+				select {
+				case lines <- m:
+				case <-done:
+					return
 				}
 			}
 		}()
-		out.Encode(object{"ready": root})
 		for {
 			select {
-			case m, ok := <-lines:
+			case _, ok := <-lines:
 				if !ok {
 					return nil
 				}
-				if m["reply"] != nil {
-					continue
-				}
-				if err := s.prepareView(m, true); err != nil {
-					m["error"] = err.Error()
-				}
-				out.Encode(m)
 			case c := <-pending:
 				c.SetDeadline(time.Now().Add(20 * time.Second))
 				var m object
 				if json.NewDecoder(io.LimitReader(c, 2<<20)).Decode(&m) == nil && m["root"] == root {
-					if err := s.prepareView(m, false); err != nil {
+					if err := s.prepareView(context.Background(), m, false); err != nil {
 						json.NewEncoder(c).Encode(object{"error": err.Error()})
 					} else {
 						token := rand.Text()
 						m["ack"] = token
-						out.Encode(m)
+						emit(m)
 						wait := time.NewTimer(15 * time.Second)
 					loop:
 						for {
@@ -188,10 +195,6 @@ func companion(a []string) error {
 									json.NewEncoder(c).Encode(reply)
 									break loop
 								}
-								if err := s.prepareView(reply, true); err != nil {
-									reply["error"] = err.Error()
-								}
-								out.Encode(reply)
 							case <-wait.C:
 								break loop
 							}
@@ -259,7 +262,7 @@ func companion(a []string) error {
 				c, err := net.DialTimeout("unix", a[2], time.Second)
 				if err == nil {
 					c.SetDeadline(time.Now().Add(20 * time.Second))
-					json.NewEncoder(c).Encode(object{"root": root, "thread": thread, "action": name, "args": args})
+					json.NewEncoder(c).Encode(object{"canDefer": true, "root": root, "thread": thread, "action": name, "args": args})
 					var answer object
 					if json.NewDecoder(c).Decode(&answer) == nil {
 						ret = answer
@@ -276,10 +279,16 @@ func companion(a []string) error {
 	}
 	return in.Err()
 }
-func (s server) prepareView(m object, local bool) error {
+func (s server) prepareView(parent context.Context, m object, local bool) error {
 	a, _ := m["action"].(string)
 	p, _ := m["args"].(object)
 	path, _ := p["path"].(string)
+	if a == "search" && local {
+		return s.search(parent, p, m)
+	}
+	if a == "observe" && local {
+		return s.observe(parent, p, m)
+	}
 	if a == "list" && local {
 		v, e := s.handle(request{Method: "list", Path: path})
 		if e != "" {
@@ -323,36 +332,75 @@ func (s server) prepareView(m object, local bool) error {
 	if a != "show_code" && a != "show_diff" && a != "resolve_symbol" {
 		return nil
 	}
+	if a == "show_diff" {
+		ctx, stop := context.WithTimeout(parent, 10*time.Second)
+		defer stop()
+		patch, err := s.patch(ctx, path, p["ignore"] == true)
+		if err != nil {
+			return err
+		}
+		m["text"] = patch
+		m["version"] = digest(patch)
+		head, _ := s.git(ctx, "rev-parse", "--verify", "HEAD")
+		m["head"] = strings.TrimSpace(head)
+		return nil
+	}
 	t, e := read(path)
 	if e != nil {
 		return e
 	}
 	m["version"] = version(t)
 	if a == "show_code" {
+		if local && p["origin"] != nil {
+			origin, _ := p["origin"].(string)
+			before, err := read(origin)
+			if err != nil || digest(before) != p["originVersion"] || digest(t) != p["expected"] {
+				return errors.New("参照元または定義が変わりました")
+			}
+		}
 		m["text"] = t
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--", path)
-	if a == "resolve_symbol" {
-		if !strings.HasSuffix(path, ".go") {
-			return fmt.Errorf("Go only")
-		}
-		cmd = exec.CommandContext(ctx, "gopls", "definition", fmt.Sprintf("./%s:%v:%v", path, p["line"], p["column"]))
+	if !strings.HasSuffix(path, ".go") {
+		return fmt.Errorf("Go only")
 	}
+	if local && p["originVersion"] != version(t) {
+		return errors.New("参照元が変わりました")
+	}
+	cmd := exec.CommandContext(ctx, "gopls", "definition", fmt.Sprintf("./%s:%v:%v", path, p["line"], p["column"]))
 	cmd.Dir = s.root.Name()
+	if cmd.Err == nil {
+		cmd.Env = definitionEnv(ctx)
+	}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
 	if err = cmd.Start(); err != nil {
+		if local && errors.Is(err, exec.ErrNotFound) {
+			return errors.New("作業ホストに gopls がありません")
+		}
 		return err
 	}
 	b, err := io.ReadAll(io.LimitReader(pipe, 1<<20+1))
 	pipe.Close()
 	if cmd.Wait() != nil || err != nil || len(b) > 1<<20 {
+		if local {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("gopls で定義を取得できませんでした")
+		}
 		return fmt.Errorf("command failed or too large")
+	}
+	if local {
+		after, err := read(path)
+		if err != nil || after != t {
+			return errors.New("参照元が変わりました")
+		}
+		return s.definition(string(b), read, m)
 	}
 	m["text"] = string(b)
 	return nil

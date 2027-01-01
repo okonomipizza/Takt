@@ -34,16 +34,34 @@ command = "/home/dev/.local/bin/takt-reader"
 args = ["mcp", "/home/dev/project", "/home/dev/.local/state/takt-reader/view.sock"]
 ```
 
-Git と gopls は作業ホストの PATH に必要。現在の Go 定義検索は選択した語の先頭を使う。既存ファイルを読み込める場合の HEAD 比較に限定。新規・削除専用表示は未対応。トラックパッドのネイティブスワイプは未確認。会話追従はツール呼び出し時。履歴 DB は旧版と別でバックアップ連携は未対応。
+## 並べて読む
+
+| 操作 | 結果 |
+|---|---|
+| ⌘F、⌘G、⇧⌘G | 本文の検索、次の一致、前の一致 |
+| ⌃G、⇧⌘O | 行へ移動、Go・Swift・Zig の宣言へ移動 |
+| ⌘P、⇧⌘F | ワークスペースのファイル名検索、本文検索 |
+| ⌘[、⌘] | 閲覧履歴を戻る、進む |
+| Go の識別子を ⌘クリック、⌥クリック | 定義へ移動、移動前に抜粋を確認 |
+| 図のノードをクリック、ダブルクリック | 抜粋を表示、コードへ移動 |
+
+検索は作業ホスト上で実行する。最大1万項目、本文合計32 MiB、5秒、結果100件で打ち切る。上限や読めないファイルがある場合は部分結果と表示する。保護対象やリンクは検索対象外。Go の定義には作業ホストの gopls と Go が必要。Go が PATH にない場合はホームから nix-shell -p go で実行場所を確認する。古い接続先で検索や定義が利用できない場合はホスト側のバイナリを更新して再接続する。
+
+Git の Diff は HEAD と作業ツリーを比較する。新規・削除・改名を含む。通常表示で変更箇所を辿り、拡大ボタンで左右比較、Esc で通常表示に戻る。差分だけでは構文の前後関係が欠けることがある。
+
+追従メニューの Auto は手動操作後8秒間と範囲選択中に新しい表示を保留する。Pin は明示的に開くまで保留し、Follow はすぐに開く。一時保留は20件までで、接続が切れると一覧から消える。図は会話ごとに保存し、追従メニューの「会話の閲覧履歴」からも辿れる。保留を扱うには Pi 拡張と作業ホストの MCP も更新する。
+
+本文のコピーと選択範囲の共有は別の操作。共有した会話から取得できるのはパス、行範囲と版。範囲を変えたときやファイル変更を検知したときに共有を解除する。
 
 ## 回帰試験
 
 ```sh
 bash Companion/build.sh
-python3 Tests/Companion/integration.py
+bash Companion/build.sh --sessions
+python3 Tests/Companion/integration.py --agents
 python3 Tests/Companion/integration.py --codex
 bash Tests/Companion/diagrams.sh
-(cd Server && nix-shell -p go --run 'go test ./...')
+(cd Server && nix-shell -p go --run 'go test -race ./... && go vet ./...')
 ```
 
 ## 図解ライブラリ

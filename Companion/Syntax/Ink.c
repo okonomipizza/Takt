@@ -21,7 +21,7 @@ static uint8_t ink(const char *s, uint32_t n) {
     return 0;
 }
 
-int takt_highlight(const char *language, const char *query, const uint16_t *text, uint32_t length, uint8_t *colors) {
+int takt_highlight(const char *language, const char *query, const uint16_t *text, uint32_t length, uint8_t *colors, TaktDecl *rows, uint32_t capacity, uint32_t *count) {
     const TSLanguage *lang = grammar(language);
     if (!lang || !length || length > 1048576) return 0;
     TSParser *parser = ts_parser_new();
@@ -59,6 +59,25 @@ int takt_highlight(const char *language, const char *query, const uint16_t *text
         }
         ok = 1;
         ts_query_cursor_delete(cursor);
+        if (rows && count && (!strcmp(language,"swift") || !strcmp(language,"go") || !strcmp(language,"zig"))) {
+            TSTreeCursor it = ts_tree_cursor_new(ts_tree_root_node(tree));
+            bool done = false;
+            while (!done && *count < capacity) {
+                TSNode n = ts_tree_cursor_current_node(&it);
+                const char *t = ts_node_type(n);
+                if ((!strcmp(t,"function_declaration") || !strcmp(t,"method_declaration") ||
+                     !strcmp(t,"type_spec") || !strcmp(t,"class_declaration") ||
+                     !strcmp(t,"protocol_declaration") || !strcmp(t,"Decl")) && !ts_node_has_error(n)) {
+                    rows[(*count)++] = (TaktDecl){ts_node_start_point(n).row+1,ts_node_end_point(n).row+1,
+                                                  ts_node_start_byte(n)/2,ts_node_end_byte(n)/2};
+                }
+                if (ts_tree_cursor_goto_first_child(&it)) continue;
+                while (!ts_tree_cursor_goto_next_sibling(&it)) {
+                    if (!ts_tree_cursor_goto_parent(&it)) { done = true; break; }
+                }
+            }
+            ts_tree_cursor_delete(&it);
+        }
         ts_tree_delete(tree);
     }
     ts_query_delete(q);

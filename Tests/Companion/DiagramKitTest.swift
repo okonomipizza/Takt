@@ -12,7 +12,7 @@ typealias LocalState<T> = SwiftUI.State<T>
       let encoded = try JSONSerialization.data(withJSONObject: raw)
       let a = Artifact.decode(String(decoding: encoded, as: UTF8.self))!
       precondition(a.pattern == DiagramPattern.allCases[i].rawValue)
-      for width in [360, 540] {
+      for width in [360, 540, 900] {
         let canvas = DiagramCanvas(item: a, selected: a.content.nodes.first?.id, zoom: 1) { _ in }
         let view = canvas.frame(width: CGFloat(width)).fixedSize(horizontal: false, vertical: true)
           .environment(\.colorScheme, width == 360 ? .dark : .light)

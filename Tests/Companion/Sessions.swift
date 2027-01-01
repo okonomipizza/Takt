@@ -34,6 +34,18 @@ import SwiftUI
     layout.enumerateLineFragments(forGlyphRange:NSRange(location:0,length:layout.numberOfGlyphs)) { rect,_,_,_,_ in centers.append(rect.midY) }
     precondition(centers.count == 5 && zip(centers,centers.dropFirst()).allSatisfy { abs($1-$0-21)<0.01 })
     print("PASS fixed row pitch / blank / Japanese / emoji")
+    for (ext,source) in [("go","package p\n// func Fake() {}\nfunc (x X) Read() {\n}\n"),
+                         ("swift","struct Box {\n  func Read() {\n  }\n}"),
+                         ("zig","// fn Fake() void {}\npub fn Read() void {\n}\n")] {
+      let rows = TreeInk.analyze(source,ext:ext).rows
+      precondition(rows.contains{$0.label.contains("Read") && $0.end > $0.start} &&
+                   !rows.contains{$0.label.contains("Fake")},ext+" declaration index "+rows.description)
+    }
+    let patch = PatchLayout("@@ -1 +1 @@\n-abc🍎\n\\ No newline at end of file\n+abc🍏\n\\ No newline at end of file\n@@ -9,0 +10 @@\n+extra\n")
+    precondition(patch.hunks == [0,2] && patch.rows.count == 4 && patch.spans.count == 2)
+    precondition(patch.rows[1].left?.noNewline == true && patch.rows[1].right?.noNewline == true)
+    precondition(patch.rows[3].right?.number == 10 && patch.rows[3].left == nil)
+    print("PASS scope Go Swift Zig / hunk map / no newline / emoji")
     for ext in Set(TreeInk.languages.keys) {
       let code = NSMutableAttributedString(string:"// hello\nconst x = 1;")
       precondition(TreeInk.apply(code,ext:ext,dark:true),ext)
@@ -147,6 +159,34 @@ import SwiftUI
     precondition(m.thread=="B")
     m.selectSession("A")
     precondition(m.thread=="A" && m.reading.path=="sample.go")
+    m.request("resolve_symbol", ["path":"a.go"])
+    let stale = m.requests["document"]!
+    m.request("show_code", ["path":"b.go"])
+    let newest = m.requests["document"]!
+    let oldArgs = Packet.Args(path:"a.go", lane:"document", requestID:stale)
+    try m.accept(Packet(thread:"A", action:"resolve_symbol", text:"/a.go:3:2", args:oldArgs))
+    precondition(m.requests["document"] == newest)
+    let newArgs = Packet.Args(path:"b.go", lane:"document", requestID:newest)
+    try m.accept(Packet(thread:"A", action:"show_code", text:"B", args:newArgs))
+    try m.accept(Packet(thread:"A", action:"show_code", text:"A", args:oldArgs))
+    try m.accept(Packet(thread:"A", action:"show_code", error:"obsolete", args:oldArgs))
+    precondition(m.reading.text == "B" && m.status != "obsolete")
+    m.request("show_code", ["path":"c.go"])
+    let cancelled = m.requests["document"]!
+    m.cancelRequest()
+    try m.accept(Packet(thread:"A", action:"show_code", text:"C",
+      args:Packet.Args(path:"c.go", lane:"document", requestID:cancelled)))
+    precondition(m.reading.text == "B" && m.loadingPath == nil)
+    m.request("list", ["path":"one"])
+    m.request("list", ["path":"two"])
+    for dir in ["two","one"] {
+      let lane = "tree:" + dir
+      try m.accept(Packet(thread:"A", action:"list",
+        args:Packet.Args(path:dir,lane:lane,requestID:m.requests[lane]), files:[]))
+      precondition(m.directories[dir] != nil)
+    }
+    m.reading.path = "sample.go"
+    print("PASS request ownership / stale error / cancel / independent directories")
     m.snippetID = "current"
     let args = Packet.Args(path: "sample.go", expected: "v", snippetID: "old", line: 2, end: 3)
     var packet = Packet(thread: "A", action: "show_code", text: "a\nb\nc", version: "v", args: args)
@@ -165,7 +205,76 @@ import SwiftUI
     try db.run("PRAGMA query_only=OFF")
     m.save()
     precondition(m.saveWarning == nil)
-    print("PASS session isolation / stale snippet / save failure and retry")
+    let now = ContinuousClock.now
+    m.gesture("test",active:true)
+    precondition(m.shouldHold(at:now.advanced(by:.seconds(12))))
+    m.gesture("test",active:false)
+    m.lastInteraction = now
+    precondition(m.shouldHold(at:now.advanced(by:.milliseconds(7900))))
+    precondition(!m.shouldHold(at:now.advanced(by:.seconds(8))))
+    m.lastInteraction = nil
+    let command = Packet(thread:"A",action:"show_code",text:"abc",version:"v",canDefer:true,ack:"1",args:.init(path:"demo.go"))
+    try m.accept(command)
+    try m.accept(command)
+    precondition(m.pending.isEmpty)
+    m.followMode = .pin
+    var held = command
+    held.thread = "other"
+    for _ in 0..<21 { try m.accept(held) }
+    precondition(m.pending.count == 20 && m.thread == "A")
+    m.pending.removeAll()
+    held.canDefer = nil
+    try m.accept(held)
+    precondition(m.pending.isEmpty && m.thread == "A")
+    m.followMode = .auto
+    m.reading.offset = CGPoint(x:80,y:250)
+    let firstVisit = m.visit
+    for i in 0..<51 {
+      var step = command
+      step.args?.path = "step-\(i).go"
+      try m.accept(step)
+    }
+    precondition(m.trail.back.count == 50)
+    m.navigate(forward:false)
+    let token = m.requests["document"]!
+    try m.accept(Packet(thread:"A",action:"show_code",text:"abc",version:"v",
+       args:.init(path:"step-49.go",lane:"document",requestID:token)))
+    precondition(m.reading.path == "step-49.go" && m.trail.forward.count == 1)
+    m.selectSession("B")
+    m.selectSession("A")
+    precondition(m.trail.forward.count == 1 && m.trail.back.count == 49)
+    precondition(firstVisit.offset.x == 80)
+    let diagramJSON = #"{"schemaVersion":1,"type":"artifact","format":"diagram","id":"same","title":"案","content":{"nodes":[{"id":"skip","label":"曲送り","file":"sample.go","line":4}],"edges":[]}}"#
+    let deferred = Packet(thread:"held",action:"show_diagram",canDefer:true,ack:"2",args:.init(diagram:diagramJSON),versions:["sample.go":"v"])
+    m.followMode = .pin
+    try db.run("CREATE TEMP TRIGGER fail_index BEFORE INSERT ON reader_sessions BEGIN SELECT RAISE(ABORT,'fixture'); END")
+    try m.accept(deferred)
+    let rejected = try m.diagramStore(for:"held").entries()
+    precondition(rejected.isEmpty && m.pending.isEmpty)
+    try db.run("DROP TRIGGER fail_index")
+    try m.accept(deferred)
+    precondition(m.pending.count == 1 && m.thread == "A")
+    m.pending.removeAll()
+    try m.refreshSessions()
+    m.selectSession("held")
+    precondition(m.current == nil && m.entries.count == 1 && m.reading.tab == .diagram)
+    m.request("show_code",["path":"late.go"])
+    let lateID = m.requests["document"]!
+    try m.load(m.entries[0].id)
+    try m.accept(Packet(thread:"held",action:"show_code",text:"late",args:.init(path:"late.go",lane:"document",requestID:lateID)))
+    precondition(m.reading.tab == .diagram)
+    m.reading = ReadingState(path:"a.go",text:"@@ patch",version:"v",tab:.diff,diffHead:"head",diffFocus:12)
+    let diffVisit = m.visit
+    m.requestVisit(diffVisit)
+    let restoreID = m.requests["document"]!
+    try m.accept(Packet(thread:"held",action:"show_diff",text:"@@ patch",version:"v",args:.init(path:"a.go",lane:"document",requestID:restoreID),head:"head"))
+    precondition(m.reading.diffFocus == 12)
+    m.applyObservation(Packet(head:"other",patchVersion:"v"))
+    precondition(m.watchWarning != nil)
+    try migration(root:root,json:diagramJSON)
+    try await layoutCheck(root:root)
+    print("PASS deferred diagram / late code cancellation / Diff focus / HEAD only")
+    print("PASS follow / pin / history cap and reopen / save retry")
     setenv("TAKT_TEST_HOME",root.path,1)
     let server=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).deletingLastPathComponent().appendingPathComponent("takt-companion-server")
     let spaces = Model()
@@ -285,5 +394,80 @@ import SwiftUI
     let ready=try JSONDecoder().decode(Packet.self,from:out.fileHandleForReading.readDataToEndOfFile())
     precondition(ready.ready==project.path)
     print("PASS SSH command / quoted path / server handshake on Mac")
+  }
+
+  @MainActor static func migration(root:URL,json:String) throws {
+    let old = root.appendingPathComponent("prior.sqlite")
+    let copy = root.appendingPathComponent("upgrade.sqlite")
+    let host = UUID(), worktree = UUID()
+    var sequences = [[UUID]]()
+    do {
+      let db = try Connection(old)
+      try db.run("CREATE TABLE views(scope TEXT PRIMARY KEY,path TEXT,tab TEXT,line TEXT)")
+      for thread in ["One","Two"] {
+        try db.run("INSERT INTO views VALUES(?,?,?,?)",[worktree.uuidString+thread,"","0","1"])
+        let diagrams = try CompanionDiagrams(db:db,scope:.init(host:host,worktree:worktree,thread:thread))
+        var ids = [UUID]()
+        for i in 0..<5 {
+          ids.append(try diagrams.append(json,revisions:["sample.go":"v"],parent:i == 1 || i == 2 ? ids[0] : nil))
+        }
+        try diagrams.select(ids[2])
+        try diagrams.toggleBookmark(ids[2])
+        try diagrams.save(.init(zoom:1.5,x:15,y:32,node:"skip"),for:ids[2])
+        sequences.append(ids)
+      }
+    }
+    try FileManager.default.copyItem(at:old,to:copy)
+    for (i,thread) in ["One","Two"].enumerated() {
+      for pass in [0,1,2] {
+        let model = Model()
+        model.db = try Connection(pass == 2 ? old : copy)
+        model.host = host; model.worktree = worktree
+        try model.refreshSessions()
+        model.selectSession(thread)
+        precondition(model.current == sequences[i][2] && model.camera.x == 15)
+        precondition(model.entries.map(\.id) == sequences[i] && model.entries[2].bookmarked)
+        precondition(model.entries[1].parent == sequences[i][0] && model.entries[2].parent == sequences[i][0])
+        precondition(model.trail.back.count == (pass == 1 ? 50:0))
+        if pass == 0 {
+          for j in 0..<51 {model.display(ReadingState(path:"f\(j)",version:"v"),requestID:nil,record:true)}
+          precondition(model.save())
+        }
+      }
+    }
+    print("PASS copied prior schema / 2 threads x 5 diagrams / cursor 3 / forks / camera / bookmark / history / rollback")
+  }
+
+  @MainActor static func layoutCheck(root:URL) async throws {
+    for width in [500,699,700,1100] {
+      for dark in [false,true] {
+        let model = Model()
+        model.process.executableURL = URL(fileURLWithPath:"/usr/bin/true")
+        model.status = "接続済み"
+        model.branch = "feature/example"
+        model.reading = ReadingState(path:"example.go",text:"package main\nfunc main() {}\n",version:"demo")
+        if width == 500 {
+          model.saveWarning = "閲覧位置を保存できません"
+          model.reading.share = true
+          model.pending = [PendingView(thread:"test",action:"show_code",path:"test",version:"v",line:1,end:1,diagram:nil)]
+        }
+        let view = Reader(m:model).environment(\.colorScheme,dark ? .dark:.light)
+          .environment(\.dynamicTypeSize,dark ? .xxLarge:.large)
+        let host = NSHostingController(rootView:view)
+        let window = NSWindow(contentViewController:host)
+        window.setContentSize(.init(width:width,height:440))
+        window.appearance = NSAppearance(named:dark ? .darkAqua:.aqua)
+        try await Task.sleep(for:.milliseconds(80))
+        host.view.layoutSubtreeIfNeeded()
+        let rect = host.view.bounds
+        precondition(rect.width <= CGFloat(width)+1 && rect.height <= 500)
+        guard let rep = host.view.bitmapImageRepForCachingDisplay(in:rect) else {fatalError("bitmap")}
+        host.view.cacheDisplay(in:rect,to:rep)
+        let file = URL(fileURLWithPath:".build/layout-\(width)-\(dark).png")
+        try rep.representation(using:.png,properties:[:])!.write(to:file)
+        window.contentViewController = nil
+      }
+    }
+    print("PASS Reader offscreen layout / light, dark, enlarged / 500 699 700 1100")
   }
 }

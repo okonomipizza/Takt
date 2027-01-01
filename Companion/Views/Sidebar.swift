@@ -188,6 +188,7 @@ extension Reader {
             ForEach(m.rows) { row in
               Button {
                 if row.file {
+                  m.interacted()
                   m.request(m.reading.tab == .diff ? "show_diff" : "show_code", ["path": row.id])
                   if compact { sidebar = false }
                 } else if m.expanded.contains(row.id) {
@@ -272,6 +273,9 @@ extension Reader {
           }
         }.padding(.horizontal,5)
         Divider()
+        if m.reading.tab == .diff && m.features.contains("observe") {
+          changesPanel
+        } else {
         ScrollViewReader { proxy in
           ScrollView {
             fileRows(compact:compact)
@@ -279,6 +283,7 @@ extension Reader {
             guard !path.isEmpty else { return }
             DispatchQueue.main.async { proxy.scrollTo(path,anchor:.center) }
           }
+        }
         }
       }
     }

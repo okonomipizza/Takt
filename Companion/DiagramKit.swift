@@ -36,6 +36,7 @@ struct DiagramCanvas: View {
   typealias Node = Artifact.Node
   typealias Edge = Artifact.Edge
   let item: Artifact
+  var revision: ((String)->String?)? = nil
   let selected: String?
   let zoom: Double
   let choose: (Node) -> Void
@@ -51,6 +52,7 @@ struct DiagramCanvas: View {
   }
   func tile(_ n: Node, compact: Bool = false) -> some View {
     let active = selected == n.id
+    let adjacent = edges.contains { ($0.from == selected && $0.to == n.id) || ($0.to == selected && $0.from == n.id) }
     let ink: Color = n.tone == "success" ? .green : n.tone == "error" ? .red : accent
     let shape = RoundedRectangle(cornerRadius: 13 * zoom, style: .continuous)
     let content = VStack(spacing: 4 * zoom) {
@@ -60,6 +62,10 @@ struct DiagramCanvas: View {
             .foregroundStyle(ink)
         }
         Text(verbatim: n.label).fontWeight(.medium)
+        if let path = n.file, let label = revision?(path) {
+          Image(systemName: label == "変更あり" ? "exclamationmark.triangle.fill" : label == "参照不可" ? "square.dashed" : "questionmark.circle")
+            .foregroundStyle(label == "変更あり" ? Color.orange : Color.secondary).help(label).accessibilityLabel(label)
+        }
         if n.file != nil {
           Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(accent)
         }
@@ -81,7 +87,7 @@ struct DiagramCanvas: View {
         .overlay(shape.fill(tint).allowsHitTesting(false))
         .overlay(
           shape.strokeBorder(
-            active ? accent : Color.secondary.opacity(0.24), lineWidth: active ? 1.6 : 0.7)
+            active ? accent : adjacent ? accent.opacity(0.65) : Color.secondary.opacity(0.24), lineWidth: active || adjacent ? 1.6 : 0.7)
         )
         .overlay(alignment: .leading) {
           if active { Circle().fill(accent).frame(width: 8, height: 8).offset(x: -4) }

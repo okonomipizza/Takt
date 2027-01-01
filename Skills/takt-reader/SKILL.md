@@ -16,3 +16,5 @@ show_diagram の diagram 引数には次の形式を JSON 文字列として渡�
 {"schemaVersion":1,"type":"artifact","format":"diagram","pattern":"dataflow","id":"flow","title":"処理の流れ","content":{"nodes":[{"id":"start","label":"開始","file":"main.go","line":3},{"id":"finish","label":"完了"}],"edges":[{"from":"start","to":"finish","label":"成功"}]}}
 ```
 修正は元の diagramId を parent に渡す。履歴 UUID は get_view_state で確認する。タイムアウト時は二重作成を避けるため先に状態を確認する。
+
+When a display result contains `deferred: true`, tell the user it is pending in Takt. Do not retry, assume it is visible, or change the active selection. Keep the returned diagram ID for revisions.

@@ -36,7 +36,7 @@ async function call(ctx: ExtensionContext, action: Action, args: Args, signal?: 
   const socket = process.env.TAKT_SOCKET || join(homedir(),process.platform === "darwin"
     ? "Library/Application Support/TaktReader/ipc/view.sock"
     : ".local/state/takt-reader/view.sock");
-  const message = JSON.stringify({ root, thread, action, args }) + "\n";
+  const message = JSON.stringify({ canDefer:true, root, thread, action, args }) + "\n";
   if (Buffer.byteLength(message) > 1024 * 1024) throw new Error("Takt request too large");
   signal?.throwIfAborted();
   return new Promise<Args>((accept, reject) => {
@@ -86,6 +86,7 @@ export default function takt(pi: ExtensionAPI) {
       try {
         const state = await call(ctx,!input ? "open_view" : diff ? "show_diff" : "show_code",
           !input ? {} : diff ? {path:input.slice(5)} : match ? {path:match[1],line:Number(match[2])} : {path:input});
+        if (state.deferred) { ctx.ui.notify("Takt · Pending in Reader","info"); return; }
         ctx.ui.notify("Takt · " + (state.path || "Ready") + " · " + (state.tab === 2 ? "Diff" : "View"),"info");
       } catch (error) { ctx.ui.notify(String(error),"error"); }
     },

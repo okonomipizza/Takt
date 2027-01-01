@@ -18,3 +18,5 @@ Pi 拡張ではツール名に takt_ を付ける（例 takt_open_view、takt_sh
 2. [送信形式](references/contract.md)の範囲で図を組み立てる。主経路から読み順にノードを並べ、辺のラベルに条件や動作を書く。コードのあるノードはクリック先を付ける。リンクのない概念ノードに架空のパスを割り当てない。
 3. Takt の show_diagram に送る。修正なら対象の UUID を確認し parent に渡す。新規か修正か曖昧なら既存図を上書きしない。応答で diagramId を確認する。通信失敗時は get_view_state で登録状況を照合してから再送を判断する。
 4. 応答では図から分かることと最初に選ぶノードを短く伝える。ツールが未接続なら未表示と明記し、必要に応じて互換 JSON を返す。会話への埋め込みや追加の推論 API は使わない。
+
+When a display result contains `deferred: true`, tell the user it is pending in Takt. Do not retry, assume it is visible, or change the active selection. Keep the returned diagram ID for revisions.

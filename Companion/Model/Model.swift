@@ -49,6 +49,32 @@ import SwiftUI
   @Published var reading = ReadingState()
   @Published var saveWarning: String?
   @Published var snippet: Snippet?
+  @Published var peek: Hit?
+  @Published var lookup: Lookup?
+  @Published var hits = [Hit]()
+  @Published var searchNote = ""
+  @Published var symbols = [SymbolRow]()
+  @Published var previewRange: NSRange?
+  @Published var manualSelection = false
+  @Published var links: [DiagramLink] = []
+  @Published var branch: String?
+  @Published var changes: [GitChange] = []
+  @Published var gitError: String?
+  @Published var ignoreSpaces = false
+  @Published var checkedVersions: [String:String] = [:]
+  @Published var watchWarning: String?
+  var watchCursor = 0
+  var scrolling = Set<String>()
+  @Published var followMode: FollowMode = .auto
+  @Published var pending: [PendingView] = []
+  var lastInteraction: ContinuousClock.Instant?
+  @Published var trail = Trail()
+  var travel: (id:String,target:Visit,forward:Bool?)?
+  @Published var navigationNotice: String?
+  var features = Set<String>()
+  var requests: [String:String] = [:]
+  var loadingDelay: Task<Void,Never>?
+  @Published var loadingPath: String?
   var snippetID: String?
   @Published var directories: [String: [FileItem]] = [:]
   @Published var expanded = Set<String>()

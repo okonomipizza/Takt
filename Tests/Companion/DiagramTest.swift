@@ -22,6 +22,8 @@ import SwiftUI
             try store.select(first)
             let third = try store.append(payload,revisions:["sample.go":"v3"],parent:first)
             try store.select(second)
+            let links = try store.references(to:"sample.go")
+            precondition(links.count == 3 && links[0][6] == "v3")
             for other in [Store.Scope(host:host,worktree:tree,thread:"B"),
                           Store.Scope(host:UUID(),worktree:tree,thread:"A"),
                           Store.Scope(host:host,worktree:UUID(),thread:"A")] {

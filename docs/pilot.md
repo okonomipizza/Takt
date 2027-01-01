@@ -1886,3 +1886,54 @@ restored the selection even though the isolated client logged a Responses
 WebSocket connection error. No model turn was requested. Generic MCP, the
 offline Pi integration, Go tests and go vet passed. The Linux amd64 cross-build
 succeeded. No remote deployment or physical SSH authentication was tested here.
+
+## Reader UX verification
+
+The session suite exercises reversed and cancelled replies, deferred diagrams
+including a failed index write, and recovery from a copy of a prior-schema
+fixture. Two conversations each held five diagrams with two revisions of one
+parent. After 51 moves, the third diagram, bookmarks, camera and parent IDs
+survived reopening. The original fixture was checked separately.
+
+Offscreen SwiftUI checks cover widths 500, 699, 700 and 1100 in light and
+dark appearances. The diagram suite renders ten patterns at 360, 540 and 900.
+These checks do not exercise VoiceOver, physical gestures, IME composition,
+live window transitions or real toolbar interaction.
+
+The Go race suite and vet passed. The local integration suite exercised
+generic MCP, Pi and Codex App Server. Tests/Companion/viewer.py used a
+disposable Git tree on macOS and on an x86-64 NixOS SSH host. Both passed
+search, excluded files, Diff, branch observation, Japanese byte columns and
+Go definition requests with version checks. Forty 1 MiB files took ten
+four-file batches. Host-side p95 for the batches was 66.3 ms on macOS and
+12.4 ms on NixOS. This excludes network and UI latency.
+
+### Measurements
+
+Tests/Companion/bench.sh measures attributed-string work in milliseconds
+over 20 runs. Cache hits reused a single parse across both appearances.
+
+| Swift fixture | Original sync p50 / p95 | Reopen paint p50 / p95 | Uncached color p95 |
+|---|---|---|---|
+| 6,490 bytes | 80.0 / 90.6 | 0.11 / 0.12 | 80.3 |
+| 940,890 bytes | 283.5 / 512.8 | 14.2 / 14.9 | 306.4 |
+| Japanese 142,890 bytes | 116.3 / 118.5 | 2.1 / 2.2 | 110.1 |
+
+An earlier repetition showed first-color p95 values of 287.0, 352.6 and
+138.6 ms respectively. Small-file latency varies. These are component
+measurements and do not establish an end-to-end interaction budget.
+
+Tests/Companion/gopls-bench.py compared standalone and isolated Unix-socket
+gopls using identical definitions. Each trial used ten cold starts and 30
+warm requests. Times are in milliseconds.
+
+| Host | Mode | Cold median | Warm median | Warm p95 | Daemon peak RSS KiB |
+|---|---|---:|---:|---:|---:|
+| macOS | Single | 1147.9 | 1143.4 | 1160.4 | — |
+| macOS | Reuse | 1186.9 | 1135.1 | 1155.5 | 132272 |
+| NixOS | Single | 1084.3 | 1085.6 | 1134.1 | — |
+| NixOS | Reuse | 1159.6 | 1084.4 | 1130.6 | 243068 |
+
+Both hosts missed the 30% warm p95 improvement target. The viewer keeps
+single invocations. The harness terminated and waited for each test daemon.
+Automatic idle expiry was not a prerequisite for rejecting reuse.

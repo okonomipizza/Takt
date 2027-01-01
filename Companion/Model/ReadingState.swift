@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum ReaderTab: Int, CaseIterable {
+enum ReaderTab: Int, Codable, CaseIterable {
   case diagram = 0, code = 1, diff = 2
 
   var title: String {
@@ -20,7 +20,10 @@ struct ReadingState {
   var share = false
   var wide = false
   var selection: TextSelection?
-  var lastPath = ""
+  var offset = CGPoint.zero
+  var diffHead:String?
+  var diffFocus = 0
+  let identity = UUID()
 }
 
 struct Snippet {

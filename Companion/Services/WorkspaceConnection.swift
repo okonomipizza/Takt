@@ -3,7 +3,12 @@ import SwiftUI
 extension Model {
   func markDisconnected() {
     pendingSpace = nil
+    pending.removeAll()
+    requests.removeAll()
+    loadingDelay?.cancel()
+    loadingPath = nil
     disconnected = true
+    peek = nil; closeLookup(); manualSelection = false
     reading.share = false
   }
   func switchProject(_ root: String, binding: Bool = false) {
@@ -42,6 +47,9 @@ extension Model {
       transition = .idle
       return
     }
+    pending.removeAll()
+    invalidateRequests()
+    features.removeAll()
     transition = .switching
     reading.share = false
     try? input.fileHandleForWriting.close()
