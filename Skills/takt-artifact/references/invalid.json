@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "type": "artifact",
+  "id": "review",
+  "title": "変更の確認",
+  "format": "diagram",
+  "content": {
+    "nodes": [
+      {
+        "id": "a",
+        "label": "A"
+      }
+    ],
+    "edges": [
+      {
+        "from": "a",
+        "to": "b"
+      }
+    ]
+  }
+}

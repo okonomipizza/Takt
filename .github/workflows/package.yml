@@ -1,0 +1,33 @@
+name: Package Takt for local testing
+on:
+  workflow_dispatch:
+    inputs:
+      include_release_source:
+        description: Suggest this repository in update settings (public repositories only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify build environment
+        run: |
+          test "$(uname -m)" = arm64
+          xcrun --show-sdk-version | awk -F. '{exit !($1 > 27 || ($1 == 27 && $2 >= 3))}'
+          swiftc --version
+      - name: Build, test and verify extracted bundle
+        env:
+          TAKT_RELEASE_REPOSITORY: ${{ inputs.include_release_source && !github.event.repository.private && github.repository || '' }}
+          TAKT_OUTPUT: ${{ runner.temp }}/takt-artifacts
+        run: ./package-source.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Takt-arm64-local
+          path: ${{ runner.temp }}/takt-artifacts/*
+          if-no-files-found: error

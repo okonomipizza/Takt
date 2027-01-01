@@ -1,0 +1,4 @@
+package demo
+
+func Next() int { return 7 }
+func Skip() int { return Next() }

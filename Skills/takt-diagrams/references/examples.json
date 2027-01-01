@@ -1,0 +1,538 @@
+[
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "branch",
+    "title": "最後の曲でスキップすると？",
+    "content": {
+      "nodes": [
+        {
+          "id": "skip",
+          "label": "曲送り",
+          "symbol": "skip()"
+        },
+        {
+          "id": "check",
+          "label": "次の曲がある？",
+          "symbol": "popFirst()"
+        },
+        {
+          "id": "update",
+          "label": "再生曲を更新",
+          "symbol": "current"
+        },
+        {
+          "id": "keep",
+          "label": "今の曲を維持",
+          "symbol": "return"
+        }
+      ],
+      "edges": [
+        {
+          "from": "skip",
+          "to": "check",
+          "label": "確認"
+        },
+        {
+          "from": "check",
+          "to": "update",
+          "label": "あり"
+        },
+        {
+          "from": "check",
+          "to": "keep",
+          "label": "なし"
+        }
+      ]
+    },
+    "pattern": "branch"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "sequence",
+    "title": "タップから再生までの往復",
+    "content": {
+      "nodes": [
+        {
+          "id": "tap",
+          "label": "次へ",
+          "symbol": "onTap",
+          "group": "画面"
+        },
+        {
+          "id": "queue",
+          "label": "曲送り",
+          "symbol": "skip()",
+          "group": "Player"
+        },
+        {
+          "id": "check",
+          "label": "次の曲を取得",
+          "symbol": "popFirst()",
+          "group": "Queue"
+        },
+        {
+          "id": "update",
+          "label": "再生曲を更新",
+          "symbol": "current",
+          "group": "Player"
+        },
+        {
+          "id": "result",
+          "label": "画面に反映",
+          "symbol": "NowPlaying",
+          "group": "画面"
+        }
+      ],
+      "edges": [
+        {
+          "from": "tap",
+          "to": "queue",
+          "label": "操作"
+        },
+        {
+          "from": "queue",
+          "to": "check",
+          "label": "次の曲を要求"
+        },
+        {
+          "from": "check",
+          "to": "update",
+          "label": "結果を返す"
+        },
+        {
+          "from": "update",
+          "to": "result",
+          "label": "再描画"
+        }
+      ]
+    },
+    "pattern": "sequence"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "architecture",
+    "title": "端末と配信サーバーの境界",
+    "content": {
+      "nodes": [
+        {
+          "id": "ui",
+          "label": "再生画面",
+          "symbol": "NowPlaying",
+          "group": "端末"
+        },
+        {
+          "id": "player",
+          "label": "再生制御",
+          "symbol": "Player",
+          "group": "端末"
+        },
+        {
+          "id": "client",
+          "label": "曲の取得",
+          "symbol": "TrackClient",
+          "group": "端末"
+        },
+        {
+          "id": "api",
+          "label": "曲一覧 API",
+          "symbol": "GET /tracks",
+          "group": "配信サーバー"
+        },
+        {
+          "id": "db",
+          "label": "曲の保存先",
+          "symbol": "TrackStore",
+          "group": "配信サーバー"
+        }
+      ],
+      "edges": [
+        {
+          "from": "ui",
+          "to": "player",
+          "label": "端末内の操作"
+        },
+        {
+          "from": "player",
+          "to": "client",
+          "label": "一覧要求"
+        },
+        {
+          "from": "client",
+          "to": "api",
+          "label": "HTTPS"
+        },
+        {
+          "from": "api",
+          "to": "db",
+          "label": "サーバー内の読取"
+        }
+      ]
+    },
+    "pattern": "architecture"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "state",
+    "title": "再生が止まったときの復帰",
+    "content": {
+      "nodes": [
+        {
+          "id": "loading",
+          "label": "読込中",
+          "symbol": ".loading"
+        },
+        {
+          "id": "playing",
+          "label": "再生中",
+          "symbol": ".playing",
+          "tone": "success"
+        },
+        {
+          "id": "error",
+          "label": "読込失敗",
+          "symbol": ".failed",
+          "tone": "error"
+        },
+        {
+          "id": "retry",
+          "label": "再試行",
+          "symbol": "retry()"
+        }
+      ],
+      "edges": [
+        {
+          "from": "loading",
+          "to": "playing",
+          "label": "成功"
+        },
+        {
+          "from": "loading",
+          "to": "error",
+          "label": "失敗"
+        },
+        {
+          "from": "error",
+          "to": "retry",
+          "label": "再試行を選択"
+        },
+        {
+          "from": "retry",
+          "to": "loading",
+          "label": "再読込"
+        }
+      ]
+    },
+    "pattern": "state"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "dataflow",
+    "title": "曲データが画面に届くまで",
+    "content": {
+      "nodes": [
+        {
+          "id": "api",
+          "label": "曲一覧 API",
+          "symbol": "GET /tracks"
+        },
+        {
+          "id": "decode",
+          "label": "型に変換",
+          "symbol": "decode()"
+        },
+        {
+          "id": "list",
+          "label": "一覧を描画",
+          "symbol": "TrackList"
+        },
+        {
+          "id": "ui",
+          "label": "再生画面",
+          "symbol": "NowPlaying"
+        }
+      ],
+      "edges": [
+        {
+          "from": "api",
+          "to": "decode",
+          "label": "JSON"
+        },
+        {
+          "from": "decode",
+          "to": "list",
+          "label": "曲の配列"
+        },
+        {
+          "from": "list",
+          "to": "ui",
+          "label": "選択した曲"
+        }
+      ]
+    },
+    "pattern": "dataflow"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "calls",
+    "title": "曲送りが呼ぶ関数",
+    "content": {
+      "nodes": [
+        {
+          "id": "tap",
+          "label": "次へ",
+          "symbol": "onTap"
+        },
+        {
+          "id": "skip",
+          "label": "曲送り",
+          "symbol": "skip()"
+        },
+        {
+          "id": "queue",
+          "label": "先頭を取り出す",
+          "symbol": "popFirst()"
+        },
+        {
+          "id": "play",
+          "label": "再生を開始",
+          "symbol": "play(next)"
+        },
+        {
+          "id": "engine",
+          "label": "音声出力",
+          "symbol": "AudioEngine"
+        }
+      ],
+      "edges": [
+        {
+          "from": "tap",
+          "to": "skip",
+          "label": "呼び出し"
+        },
+        {
+          "from": "skip",
+          "to": "queue",
+          "label": "呼び出し"
+        },
+        {
+          "from": "skip",
+          "to": "play",
+          "label": "曲がある場合"
+        },
+        {
+          "from": "play",
+          "to": "engine",
+          "label": "再生依頼"
+        }
+      ]
+    },
+    "pattern": "calls"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "layers",
+    "title": "再生機能の責務と依存方向",
+    "content": {
+      "nodes": [
+        {
+          "id": "ui",
+          "label": "再生画面",
+          "symbol": "NowPlaying",
+          "group": "表示"
+        },
+        {
+          "id": "player",
+          "label": "再生制御",
+          "symbol": "Player",
+          "group": "制御"
+        },
+        {
+          "id": "engine",
+          "label": "音声出力",
+          "symbol": "AudioEngine",
+          "group": "出力"
+        }
+      ],
+      "edges": [
+        {
+          "from": "ui",
+          "to": "player",
+          "label": "操作"
+        },
+        {
+          "from": "player",
+          "to": "engine",
+          "label": "再生要求"
+        }
+      ]
+    },
+    "pattern": "layers"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "compare",
+    "title": "空のキューへの対処",
+    "content": {
+      "nodes": [
+        {
+          "id": "old",
+          "label": "そのまま代入",
+          "symbol": "current",
+          "group": "変更前"
+        },
+        {
+          "id": "lost",
+          "label": "曲が消える",
+          "symbol": "nil",
+          "tone": "error",
+          "group": "変更前"
+        },
+        {
+          "id": "check",
+          "label": "次の曲がある？",
+          "symbol": "popFirst()",
+          "group": "変更後"
+        },
+        {
+          "id": "keep",
+          "label": "今の曲を維持",
+          "symbol": "return",
+          "tone": "success",
+          "group": "変更後"
+        }
+      ],
+      "edges": [
+        {
+          "from": "old",
+          "to": "lost",
+          "label": "空の場合"
+        },
+        {
+          "from": "check",
+          "to": "keep",
+          "label": "空の場合"
+        }
+      ]
+    },
+    "pattern": "compare"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "model",
+    "title": "プレイリストと曲の関係",
+    "content": {
+      "nodes": [
+        {
+          "id": "playlist",
+          "label": "リスト",
+          "symbol": "Playlist"
+        },
+        {
+          "id": "entry",
+          "label": "中間レコード",
+          "symbol": "Entry"
+        },
+        {
+          "id": "track",
+          "label": "曲",
+          "symbol": "Track"
+        }
+      ],
+      "edges": [
+        {
+          "from": "playlist",
+          "to": "entry",
+          "label": "1対多・playlistID"
+        },
+        {
+          "from": "entry",
+          "to": "track",
+          "label": "多対1・trackID"
+        }
+      ]
+    },
+    "pattern": "model"
+  },
+  {
+    "schemaVersion": 1,
+    "type": "artifact",
+    "format": "diagram",
+    "id": "impact",
+    "title": "曲の型を変えるとどこに響く？",
+    "content": {
+      "nodes": [
+        {
+          "id": "track",
+          "label": "曲",
+          "symbol": "Track",
+          "group": "変更点"
+        },
+        {
+          "id": "decode",
+          "label": "型に変換",
+          "symbol": "decode()",
+          "group": "直接参照"
+        },
+        {
+          "id": "queue",
+          "label": "先頭を取り出す",
+          "symbol": "popFirst()",
+          "group": "直接参照"
+        },
+        {
+          "id": "list",
+          "label": "一覧を描画",
+          "symbol": "TrackList",
+          "group": "確認対象"
+        },
+        {
+          "id": "test",
+          "label": "再生テスト",
+          "symbol": "PlayerTests",
+          "group": "確認対象"
+        }
+      ],
+      "edges": [
+        {
+          "from": "track",
+          "to": "decode",
+          "label": "直接参照"
+        },
+        {
+          "from": "track",
+          "to": "queue",
+          "label": "直接参照"
+        },
+        {
+          "from": "track",
+          "to": "list",
+          "label": "表示の確認"
+        },
+        {
+          "from": "track",
+          "to": "test",
+          "label": "テストの確認"
+        }
+      ]
+    },
+    "pattern": "impact"
+  }
+]

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Takt Artifact"
+  short_description: "Create native diagrams and UI previews for Takt"
