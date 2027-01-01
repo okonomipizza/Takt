@@ -33,11 +33,13 @@ mkdir -p "$app/MacOS" "$app/Resources"
 rm -f "$app/Resources/SampleLines.json" "$app/Resources/diagrams.json"
 cp -f "$syntax"/*.scm "$app/Resources/"
 cp -f "$syntax/LICENSE" "$app/Resources/Tree-sitter-LICENSE"
+cp -f Companion/Takt.icns "$app/Resources/"
 cp ../TaktReader ../takt-companion-server "$app/MacOS/"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>Takt Reader</string>
+<key>CFBundleIconFile</key><string>Takt.icns</string>
 <key>CFBundleIdentifier</key><string>local.takt.reader</string>
 <key>CFBundleExecutable</key><string>TaktReader</string>
 <key>CFBundlePackageType</key><string>APPL</string>
