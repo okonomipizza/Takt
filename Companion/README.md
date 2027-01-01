@@ -49,3 +49,9 @@ bash Tests/Companion/diagrams.sh
 ## 図解ライブラリ
 
 エージェントは [10種類のテンプレート](../Skills/takt-diagrams/references/examples.json) を参照して図を作成する。Reader の「図解」タブでは生成された図とその履歴を閲覧できる。MCP で送る図の配置は [pattern の仕様](../Skills/takt-diagrams/references/contract.md) を参照。リポジトリ直下で `bash Companion/build.sh --diagrams` を実行すると描画を検証できる。
+
+## コードの色分け
+
+Reader のビルドでは Nix の tree-sitter.src と tree-sitter-grammars の各ソースを使う。Swift 側の外部パッケージは不要。構文解析器は静的にリンクし、各文法の highlights.scm とライセンスをアプリに同梱する。SSH 側での追加設定は不要。
+
+Zig と ZON（Zig 文法）、Go、Swift、JavaScript、TypeScript、TSX、Python、Rust、Nix、C、C++ を Mac 上で UTF-16 の位置を保って解析する。条件付きの一部のクエリは省略する。未対応の文法や解析上限（UTF-16 で 1,048,576 単位）を超える場合は、既存の色分け規則があればそれを使う。Diff の追加・削除色は維持する。

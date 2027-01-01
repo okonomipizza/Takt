@@ -1269,7 +1269,7 @@ struct Reader: View {
           }
           SourceReader(
             text: m.snippet, diff: false, size: NSFont.systemFontSize, accent: .indigo,
-            selection: .constant(nil), go: m.snippetPath.hasSuffix(".go")
+            selection: .constant(nil), sourcePath: m.snippetPath
           ).frame(height: 120).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
       } else {
@@ -1533,7 +1533,7 @@ struct Reader: View {
         } else {
           SourceReader(
             text: m.text, diff: m.tab == 2, size: NSFont.systemFontSize, accent: .indigo,
-            selection: $m.selection, go: m.path.hasSuffix(".go")
+            selection: $m.selection, sourcePath: m.path
           )
           .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }

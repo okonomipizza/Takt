@@ -21,7 +21,34 @@ import SwiftUI
       print("PASS one SSH master / two channels / direct fallback disabled")
       return
     }
+    let style = NSMutableParagraphStyle()
+    SourceReader.fixLineHeight(style,size:13)
+    let sampleLines = "package main\n\n// 日本語\n🙂\nimport"
+    let store = NSTextStorage(string:sampleLines,attributes:[.font:NSFont.monospacedSystemFont(ofSize:13,weight:.regular),.paragraphStyle:style])
+    let layout = NSLayoutManager()
+    let container = NSTextContainer(size:NSSize(width:600,height:500))
+    layout.addTextContainer(container)
+    store.addLayoutManager(layout)
+    layout.ensureLayout(for:container)
+    var centers = [CGFloat]()
+    layout.enumerateLineFragments(forGlyphRange:NSRange(location:0,length:layout.numberOfGlyphs)) { rect,_,_,_,_ in centers.append(rect.midY) }
+    precondition(centers.count == 5 && zip(centers,centers.dropFirst()).allSatisfy { abs($1-$0-21)<0.01 })
+    print("PASS fixed row pitch / blank / Japanese / emoji")
+    for ext in Set(TreeInk.languages.keys) {
+      let code = NSMutableAttributedString(string:"// hello\nconst x = 1;")
+      precondition(TreeInk.apply(code,ext:ext,dark:true),ext)
+    }
     for dark in [false,true] {
+      for (ext,word) in [("swift","let"),("ts","const"),("js","function"),("py","def"),("rs","fn"),("nix","let"),("sh","export"),("json","true"),("yaml","false"),("toml","true"),("sql","SELECT"),("cpp","class")] {
+        let sample = NSMutableAttributedString(string:ext == "nix" ? "let x = 123; in x" : word + " Foo(123)")
+        SourceInk.apply(sample,path:"file."+ext,dark:dark)
+        precondition(sample.attribute(.foregroundColor,at:0,effectiveRange:nil) != nil,ext)
+      }
+      let zig = NSMutableAttributedString(string:"// 日本語 🔥\nconst std = @import(\"std\");\npub fn read(n: u32) void { _ = n; }")
+      precondition(TreeInk.apply(zig,ext:"zig",dark:dark))
+      for key in ["//","const","@import","\"std\"","fn","read","u32"] {
+        precondition(zig.attribute(.foregroundColor,at:(zig.string as NSString).range(of:key).location,effectiveRange:nil) != nil,key)
+      }
       let sample = """
       // 日本語 func
       package main

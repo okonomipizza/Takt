@@ -17,17 +17,22 @@ if [ "${1:-}" = "--diagrams" ]; then
   "$dir/sessions" "$@"
   exit
 fi
+bash Companion/Syntax/build.sh
+syntax=.build/reader-syntax
+flags=(-DTAKT_SYNTAX -import-objc-header Companion/Syntax/Ink.h "$syntax/syntax.a")
 if [ "${1:-}" = "--sessions" ]; then
   sed '/^@main struct TaktReader/,$d' Companion/Reader.swift > "$dir/Model.swift"
-  swiftc -swift-version 6 -parse-as-library "$dir/Parts.swift" Sources/{CompanionDiagrams,SourceReader}.swift Companion/DiagramKit.swift "$dir/Model.swift" Tests/Companion/Sessions.swift -o "$dir/sessions"
-  "$dir/sessions"
+  swiftc "${flags[@]}" -swift-version 6 -parse-as-library "$dir/Parts.swift" Sources/{CompanionDiagrams,SourceReader}.swift Companion/DiagramKit.swift "$dir/Model.swift" Tests/Companion/Sessions.swift -o "$dir/sessions"
+  TAKT_SYNTAX_TEST_DIR="$PWD/$syntax" "$dir/sessions"
   exit
 fi
-swiftc -swift-version 6 -parse-as-library "$dir/Parts.swift" Sources/{CompanionDiagrams,SourceReader}.swift Companion/DiagramKit.swift Companion/Reader.swift -o ../TaktReader
+swiftc "${flags[@]}" -swift-version 6 -parse-as-library "$dir/Parts.swift" Sources/{CompanionDiagrams,SourceReader}.swift Companion/DiagramKit.swift Companion/Reader.swift -o ../TaktReader
 (cd Server && nix-shell -p go --run 'go build -o ../../takt-companion-server .')
 app=../TaktReader.app/Contents
 mkdir -p "$app/MacOS" "$app/Resources"
 rm -f "$app/Resources/SampleLines.json" "$app/Resources/diagrams.json"
+cp -f "$syntax"/*.scm "$app/Resources/"
+cp -f "$syntax/LICENSE" "$app/Resources/Tree-sitter-LICENSE"
 cp ../TaktReader ../takt-companion-server "$app/MacOS/"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
